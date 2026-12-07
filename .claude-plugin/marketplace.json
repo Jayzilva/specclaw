@@ -83,6 +83,17 @@
       },
       "homepage": "https://github.com/chan4lk/specclaw",
       "license": "MIT"
+    },
+    {
+      "name": "specclaw-pm",
+      "source": "./plugins/specclaw-pm",
+      "version": "0.9.17",
+      "description": "Planning layer for specclaw: typed non-dev work items (spike, KT, meeting, release plan, customer release, support), releases and one board beside dev changes.",
+      "author": {
+        "name": "Chandima Ranaweera"
+      },
+      "homepage": "https://github.com/chan4lk/specclaw",
+      "license": "MIT"
     }
   ]
 }

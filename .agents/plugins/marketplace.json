@@ -45,6 +45,13 @@
         "source": "local",
         "path": "./plugins/specclaw-fleet"
       }
+    },
+    {
+      "name": "specclaw-pm",
+      "source": {
+        "source": "local",
+        "path": "./plugins/specclaw-pm"
+      }
     }
   ]
 }

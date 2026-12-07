@@ -153,6 +153,10 @@ jobs:
         run: bash plugins/specclaw/tests/run-codex-plugin-tests.sh
       - name: Run Jira sync tests
         run: bash plugins/specclaw-sync/tests/run-jira-sync-tests.sh
+      - name: Run specclaw-pm tests
+        run: bash plugins/specclaw-pm/tests/run-pm-tests.sh
+      - name: Run specclaw-pm steps tests
+        run: bash plugins/specclaw-pm/tests/run-steps-tests.sh
       - name: Lint skill descriptions (no new offences)
         run: bash plugins/specclaw/tests/run-description-lint-tests.sh
 

@@ -23,7 +23,7 @@ check "AC-7 every plugin has its manifests and one shared version" 'python3 - "$
 import glob, json, sys
 r = sys.argv[1]
 names = [p["name"] for p in json.load(open(r + "/.claude-plugin/marketplace.json"))["plugins"]]
-assert names == ["specclaw", "specclaw-bf", "specclaw-sync", "specclaw-extras", "specclaw-review", "specclaw-fleet", "specclaw-dash"], names
+assert names == ["specclaw", "specclaw-bf", "specclaw-sync", "specclaw-extras", "specclaw-review", "specclaw-fleet", "specclaw-dash", "specclaw-pm"], names
 vs = {json.load(open(f))["version"] for n in names for f in glob.glob(f"{r}/plugins/{n}/.c*-plugin/plugin.json")}
 vs |= {p["version"] for p in json.load(open(r + "/.claude-plugin/marketplace.json"))["plugins"]}
 assert len(glob.glob(r + "/plugins/*/.claude-plugin/plugin.json")) == len(names) and len(vs) == 1, vs
