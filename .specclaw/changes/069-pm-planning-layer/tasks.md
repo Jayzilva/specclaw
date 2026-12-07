@@ -15,7 +15,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 1 — Items foundation
 
-- [ ] `T1` — Items foundation: fields, hours, config, `next`, `item new/set/log`, per-type templates, test suite skeleton (AC-1..AC-5)
+- [x] `T1` — Items foundation: fields, hours, config, `next`, `item new/set/log`, per-type templates, test suite skeleton (AC-1..AC-5)
   - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/templates/spike.md, plugins/specclaw-pm/templates/kt.md, plugins/specclaw-pm/templates/meeting.md, plugins/specclaw-pm/templates/release-plan.md, plugins/specclaw-pm/templates/customer-release.md, plugins/specclaw-pm/templates/support.md, plugins/specclaw-pm/templates/other.md, plugins/specclaw-pm/tests/run-pm-tests.sh
   - Estimate: large
   - Kind: backend
