@@ -2,7 +2,7 @@
 
 **Change:** 069-pm-planning-layer
 **Created:** 2026-12-07
-**Total Tasks:** 8
+**Total Tasks:** 12
 
 ## Summary
 
@@ -44,7 +44,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 4 — Board
 
-- [ ] `T4` — Board: board (BOARD.md) and board --json, change phase→column mapping, capacity and totals lines, integration-branch output path, tests (AC-11, AC-12)
+- [x] `T4` — Board: board (BOARD.md) and board --json, change phase→column mapping, capacity and totals lines, integration-branch output path, tests (AC-11, AC-12)
   - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
   - Estimate: medium
   - Kind: backend
@@ -72,17 +72,57 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
   - Depends: T5
   - Notes: full plan: new step between Jira sync and lock release. Lean plan: fold into step 4. Guard `command -v specclaw-pm` and `specclaw-pm ask .specclaw <change>` = `ask`. Core text must not contain bf-/brownfield/rebuild (split test AC-6). Session-start: `[ -d ./.specclaw/items ] && missing "planning items and releases" pm`. Add `pm` to the `plugins.dismissed` comment list. context.md: add specclaw-pm to the add-on list ("planning layer: items, releases, board; python3 stdlib CLI"). Run run-bootstrap-hook-tests.sh, run-suggest-tests.sh, shellcheck-gate.sh.
 
-### Wave 7 — Registration and version
+### Wave 7 — Human steps: model and editing
+
+- [ ] `T9` — Human steps model: catalogue + default roles, 3-level config (`pm.steps.*`), profiles, `steps init/add/skip/set/show`, tests (AC-17, AC-18 except log)
+  - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
+  - Estimate: medium
+  - Kind: backend
+  - Context: 59000
+  - Depends: T4
+  - Notes: spec FR-25..FR-28, design "Human steps (amendment)". File `.specclaw/steps/<change>.md`, never inside the change folder. Step line grammar exactly as FR-25; parse and rewrite one line at a time, atomic writes. Size from the change's state.json `size` (missing → architectural). Config reader: extend block-scoped `pm:` read to a third level and inline/block lists; keep the decoy-block test passing.
+
+### Wave 8 — Human steps: work, who-may-tick, auto rules
+
+- [ ] `T10` — `steps start/block/tick/log/sync`, per-project who-may-tick rule, auto rules from state.json, tests (AC-18 log part, AC-19, AC-20)
+  - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
+  - Estimate: medium
+  - Kind: backend
+  - Context: 59000
+  - Depends: T9
+  - Notes: FR-28 log format `- D · @h · 1.5h · H<n> note`, step Actual = sum of its log lines. FR-29 rule check exits 1 with the file byte-identical. FR-30 auto rules forward-only; never touch a manually ticked step (track which steps were auto-set by the `· auto:` suffix).
+
+### Wave 9 — Human steps on the board
+
+- [ ] `T11` — Board and ask integration: `human` done/total, steps in `--json`, change actualHours from steps, `Human` column, board runs sync first, `ask` skips when a steps file exists (AC-21)
+  - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
+  - Estimate: small
+  - Kind: backend
+  - Context: 55000
+  - Depends: T10
+  - Notes: FR-32, FR-33 (ask part). Existing AC-11/AC-12 board tests must stay green; update expected table header for the new column.
+
+### Wave 10 — Human steps: skills, docs, config, core wording
+
+- [ ] `T12` — `/specclaw-pm:steps` skill, plan skill runs `steps init`, README section, `pm.steps` block in core config template, widened core plan question (FR-33, FR-34)
+  - Files: plugins/specclaw-pm/skills/steps/SKILL.md, plugins/specclaw-pm/skills/plan/SKILL.md, plugins/specclaw-pm/README.md, plugins/specclaw/templates/config.yaml, plugins/specclaw/references/full/plan.md, plugins/specclaw/skills/plan/SKILL.md
+  - Estimate: small
+  - Kind: docs
+  - Context: 52000
+  - Depends: T11
+  - Notes: description lint (≤300 chars, "Use when", no " then "/"→"). Steps skill: show profile, let the user add/skip/assign owners, log hours, tick; say it is tracking only and who may tick per `pm.steps.tick`.
+
+### Wave 11 — Registration and version
 
 - [ ] `T7` — Registration and version: both marketplaces, plugin-split list, CI step, 0.9.18 in every manifest and marketplace entry (AC-15, AC-16)
   - Files: .claude-plugin/marketplace.json, .agents/plugins/marketplace.json, plugins/specclaw/tests/run-plugin-split-tests.sh, .github/workflows/ci.yml, plugins/specclaw/.claude-plugin/plugin.json, plugins/specclaw/.codex-plugin/plugin.json, plugins/specclaw-bf/.claude-plugin/plugin.json, plugins/specclaw-bf/.codex-plugin/plugin.json, plugins/specclaw-sync/.claude-plugin/plugin.json, plugins/specclaw-sync/.codex-plugin/plugin.json, plugins/specclaw-extras/.claude-plugin/plugin.json, plugins/specclaw-extras/.codex-plugin/plugin.json, plugins/specclaw-review/.claude-plugin/plugin.json, plugins/specclaw-review/.codex-plugin/plugin.json, plugins/specclaw-fleet/.claude-plugin/plugin.json, plugins/specclaw-fleet/.codex-plugin/plugin.json, plugins/specclaw-dash/.claude-plugin/plugin.json, plugins/specclaw-dash/.codex-plugin/plugin.json
   - Estimate: small
   - Kind: config
   - Context: 45000
-  - Depends: T6
+  - Depends: T12
   - Notes: append specclaw-pm to the AC-7 list in run-plugin-split-tests.sh. Version bump as its own commit `chore: bump version to 0.9.18`. CI step `bash plugins/specclaw-pm/tests/run-pm-tests.sh`. Run run-plugin-split-tests.sh, run-description-lint-tests.sh, run-codex-plugin-tests.sh and run-pm-tests.sh.
 
-### Wave 8 — Changelog
+### Wave 12 — Changelog
 
 - [ ] `T8` — Docs: CHANGELOG 0.9.18 entry for specclaw-pm
   - Files: CHANGELOG.md

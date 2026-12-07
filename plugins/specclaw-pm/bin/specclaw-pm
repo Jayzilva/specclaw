@@ -23,12 +23,15 @@
 #   specclaw-pm release status <dir> <version> planning|frozen|released [--force "<reason>"]
 #   specclaw-pm release notes <dir> <version>              write releases/<v>/release-notes.md
 #   specclaw-pm releases-json <dir> [--import]             regenerate <dir>/releases.json
+#   specclaw-pm board <dir> [--json]                       write BOARD.md (git-path copy off integration
+#                                                         branches) or print JSON, no file
 # Exit: 0 ok, 1 refused, 2 usage or validation error.
 import argparse
 import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -1086,6 +1089,243 @@ def cmd_releases_json(a):
 
 
 # ---------------------------------------------------------------------------
+# board: rows from items and changes, grouped by release, markdown or JSON (FR-15..17)
+# ---------------------------------------------------------------------------
+
+COLUMNS = ("To do", "Doing", "Blocked", "Done")
+ITEM_COLUMN = {"todo": "To do", "doing": "Doing", "blocked": "Blocked", "done": "Done"}
+CHANGE_EST_RE = re.compile(r"Estimate:\**[ \t]*(\d+(?:\.\d+)?[ \t]*[A-Za-z]+)")
+
+
+def change_column(state):
+    """Board column for a change's state.json dict (None when the file is missing). The only place
+    that maps core phases to columns."""
+    if not state:
+        return "To do"
+    phases = state.get("phases") or {}
+    phase = state.get("phase") or ""
+    if phase == "archived" or "archived" in phases:
+        return "Done"
+    build = phases.get("build") or {}
+    tasks = build.get("tasks") or {}
+    try:
+        failed = int(tasks.get("failed") or 0)
+    except (TypeError, ValueError):
+        failed = 0
+    if failed > 0:
+        return "Blocked"
+    verify = (phases.get("verify") or {}).get("status")
+    pr = (phases.get("pr") or {}).get("status")
+    if verify == "passed" and pr == "merged":
+        return "Done"
+    if phase in ("build", "verify", "pr"):
+        return "Doing"
+    return "To do"
+
+
+def _link(specclaw_dir, folder):
+    root = os.path.dirname(os.path.abspath(specclaw_dir))
+    return os.path.relpath(os.path.abspath(folder), root).replace(os.sep, "/")
+
+
+def _change_estimate(path):
+    total, found = 0.0, False
+    for fname in ("tasks.md", "change.md"):
+        try:
+            text = read_text(os.path.join(path, fname))
+        except OSError:
+            continue
+        for m in CHANGE_EST_RE.finditer(text):
+            h = parse_hours(m.group(1))
+            if h is not None:
+                total += h
+                found = True
+    return round(total, 2) if found else None
+
+
+def iter_changes(specclaw_dir):
+    base = os.path.join(specclaw_dir, "changes")
+    out = []
+    for d in (base, os.path.join(base, "archive")):
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            p = os.path.join(d, name)
+            if name.startswith(".") or (d == base and name == "archive") or not os.path.isdir(p):
+                continue
+            out.append((name, p))
+    return out
+
+
+def _read_state(path):
+    try:
+        return json.loads(read_text(os.path.join(path, "state.json")))
+    except (OSError, ValueError):
+        return None
+
+
+def board_data(specclaw_dir):
+    releases = []
+    change_rel, item_rel = {}, {}
+    for v, p in iter_releases(specclaw_dir):
+        t = read_text(p)
+        releases.append({"version": v, "target": get_field(t, "Target") or None,
+                         "status": get_field(t, "Status") or "planning", "rows": []})
+        for c in scope_list(t, "Changes"):
+            change_rel.setdefault(c, v)
+        for i in scope_list(t, "Items"):
+            item_rel.setdefault(i, v)
+    known = set(r["version"] for r in releases)
+    rows, capacity = [], []
+    for name, p in iter_items(specclaw_dir):
+        text = read_text(p)
+        iid = get_field(text, "Id") or "I-%03d" % int(ID_DIR_RE.match(name).group(1))
+        status = (get_field(text, "Status") or "todo").strip()
+        if status == "dropped":
+            continue
+        typ = get_field(text, "Type") or "other"
+        owner = get_field(text, "Owner") or None
+        if typ == "meeting" and (get_field(text, "Mode") or "") == "capacity":
+            capacity.append({"id": iid, "title": item_title(text), "owner": owner,
+                             "capacity": get_field(text, "Capacity") or None})
+            continue
+        lines = text.split("\n")
+        b = log_bounds(lines)
+        has_log = bool(b) and any(LOG_LINE_RE.match(ln) for ln in lines[b[0]:b[1]])
+        est, _ = get_plan(text)
+        bill = (get_field(text, "Billable") or "").strip().lower()
+        rel = item_rel.get(iid)
+        if rel is None:
+            f = (get_field(text, "Release") or "").strip()
+            rel = f if f in known else None
+        rows.append({"id": iid, "kind": typ, "title": item_title(text), "owner": owner,
+                     "column": ITEM_COLUMN.get(status, "To do"), "release": rel,
+                     "estimateHours": parse_hours(est) if est else None,
+                     "actualHours": sum_log(text) if has_log else None,
+                     "billable": True if bill == "yes" else False if bill == "no" else None,
+                     "link": _link(specclaw_dir, os.path.dirname(p))})
+    for name, p in iter_changes(specclaw_dir):
+        rows.append({"id": name, "kind": "change", "title": change_title(p), "owner": None,
+                     "column": change_column(_read_state(p)), "release": change_rel.get(name),
+                     "estimateHours": _change_estimate(p), "actualHours": None, "billable": None,
+                     "link": _link(specclaw_dir, p)})
+    order = {c: i for i, c in enumerate(COLUMNS)}
+    rows.sort(key=lambda r: (order.get(r["column"], 0), r["id"]))
+    by = {r["version"]: r for r in releases}
+    unplanned = []
+    for r in rows:
+        (by[r["release"]]["rows"] if r["release"] in by else unplanned).append(r)
+    releases.sort(key=lambda r: (r["target"] is None, r["target"] or "", version_key(r["version"])))
+    return {"releases": releases, "unplanned": unplanned, "capacity": capacity}
+
+
+def _cell(v):
+    return "—" if v is None or v == "" else str(v).replace("|", "\\|")
+
+
+def _hours_cell(h):
+    return "—" if h is None else fmt_hours(h)
+
+
+def _section(heading, rows):
+    out = [heading, "", "| Id | Kind | Title | Owner | Column | Est | Actual | Billable |",
+           "|---|---|---|---|---|---|---|---|"]
+    est = act = bil = non = 0.0
+    for r in rows:
+        b = r["billable"]
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            _cell(r["id"]), _cell(r["kind"]), _cell(r["title"]), _cell(r["owner"]), r["column"],
+            _hours_cell(r["estimateHours"]), _hours_cell(r["actualHours"]),
+            "—" if b is None else ("yes" if b else "no")))
+        est += r["estimateHours"] or 0
+        act += r["actualHours"] or 0
+        if r["actualHours"] is not None and b is not None:
+            if b:
+                bil += r["actualHours"]
+            else:
+                non += r["actualHours"]
+    out += ["", "Totals: estimate %s · actual %s · billable %s · non-billable %s"
+            % (fmt_hours(est), fmt_hours(act), fmt_hours(bil), fmt_hours(non)), ""]
+    return out
+
+
+def render_board(data):
+    out = ["# Board", "", "_Generated by `specclaw-pm board`; do not edit. Source: items/, changes/, "
+           "releases/._", ""]
+    for r in data["releases"]:
+        out += _section("## %s — target %s — %s" % (r["version"], r["target"] or "none", r["status"]),
+                        r["rows"])
+    if data["unplanned"]:
+        out += _section("## Unplanned", data["unplanned"])
+    if data["capacity"]:
+        out += ["## Capacity", ""]
+        for c in data["capacity"]:
+            out.append("- %s %s: %s %s" % (c["id"], c["title"], c["owner"] or "—", c["capacity"] or "—"))
+        out.append("")
+    return "\n".join(out)
+
+
+def _git(specclaw_dir, *args):
+    try:
+        r = subprocess.run(["git", "-C", specclaw_dir] + list(args), stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, universal_newlines=True)
+    except OSError:
+        return None, ""
+    return r.returncode, r.stdout.strip()
+
+
+def _base_branch(specclaw_dir):
+    """git.base_branch from config.yaml, read only inside the column-0 `git:` block."""
+    try:
+        text = read_text(os.path.join(specclaw_dir, "config.yaml"))
+    except OSError:
+        return ""
+    inside = False
+    for raw in text.split("\n"):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw[0].isspace():
+            inside = re.match(r"^git:\s*(#.*)?$", raw) is not None
+            continue
+        m = re.match(r"^  base_branch:(.*)$", raw)
+        if inside and m:
+            return _clean(m.group(1))
+    return ""
+
+
+def board_path(specclaw_dir):
+    """FR-17, same rule as specclaw-update-status (057): tracked file on integration branches,
+    otherwise a copy inside .git that nothing can commit."""
+    tracked = os.path.join(specclaw_dir, "BOARD.md")
+    rc, _ = _git(specclaw_dir, "rev-parse", "--is-inside-work-tree")
+    if rc != 0:
+        return tracked
+    rc, branch = _git(specclaw_dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+    branch = branch if rc == 0 else ""
+    base = _base_branch(specclaw_dir)
+    if branch in ("main", "master") or (branch.startswith("feature/") and len(branch) > 8) \
+            or (branch and branch == base):
+        return tracked
+    rc, path = _git(specclaw_dir, "rev-parse", "--path-format=absolute", "--git-path", "specclaw-BOARD.md")
+    if rc != 0 or not path:
+        return tracked
+    return path
+
+
+def cmd_board(a):
+    if not os.path.isdir(a.dir):
+        raise Usage("no such directory: %s" % a.dir)
+    data = board_data(a.dir)
+    if a.json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    path = board_path(a.dir)
+    write_atomic(path, render_board(data))
+    print(_shown(path))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # cli: subcommand table. Later tasks add rows (item close/drop/occur/show/list, ask, decline,
 # release new/add/remove/status/notes, releases-json, board) without changing main().
 # ---------------------------------------------------------------------------
@@ -1230,6 +1470,13 @@ def _add_release_notes(sub):
     p.set_defaults(func=release_notes)
 
 
+def _add_board(sub):
+    p = sub.add_parser("board", help="write BOARD.md (or print --json): releases, columns, hours")
+    p.add_argument("dir")
+    p.add_argument("--json", action="store_true", help="print JSON to stdout; write no file")
+    p.set_defaults(func=cmd_board)
+
+
 def _add_releases_json(sub):
     p = sub.add_parser("releases-json", help="regenerate releases.json from release.md files")
     p.add_argument("dir")
@@ -1240,7 +1487,7 @@ def _add_releases_json(sub):
 
 # group -> list of adders; None is the top level.
 COMMANDS = {
-    None: [_add_next, _add_ask, _add_decline, _add_releases_json],
+    None: [_add_next, _add_ask, _add_decline, _add_releases_json, _add_board],
     "item": [_add_item_new, _add_item_set, _add_item_log, _add_item_close, _add_item_drop,
              _add_item_occur, _add_item_show, _add_item_list],
     "release": [_add_release_new, _add_release_add, _add_release_remove, _add_release_status,

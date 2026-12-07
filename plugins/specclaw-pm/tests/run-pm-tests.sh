@@ -111,7 +111,6 @@ pm item new "$SC" spike "X" --mode series > "$TMP/out" 2>&1; r3=$?
 check "meeting capacity needs --capacity; mode on non-meeting exits 2" \
   '[ "$r1" = 2 ] && [ "$r2" = 0 ] && grep -qx "\*\*Capacity:\*\* 10%" "$(item_md "$c")" && [ "$r3" = 2 ]'
 
-# --- T2..T4 tests are appended below (close/drop/occur/show/list, ask/decline, releases, board) ---
 
 # --- T2: close, drop, occur, show, list, ask/decline (AC-6, AC-7, AC-13) ----
 
@@ -273,6 +272,94 @@ check "guard: releases-json and release new exit 1 without releases/, file uncha
    && [ ! -d "$G/releases/1.0.0" ] && [ "$rg3" = 0 ] && grep -qx "# Release: 0.9.0" "$G/releases/0.9.0/release.md" \
    && grep -qx -- "- 010-a" "$G/releases/0.9.0/release.md" && [ "$gj" = "0.9.0 2026-11-30 010-a planning False" ]'
 
+# --- T4: board, board --json, output path (AC-11, AC-12) ---------------------
+
+B="$TMP/board"
+mkdir -p "$B" && cd "$B" && git init -q -b main repo && cd repo || exit 2
+git config user.email t@example.com && git config user.name t && git config core.autocrlf false
+BS=.specclaw
+mkdir -p "$BS/changes/archive"
+printf 'git:\n  base_branch: ""\n' > "$BS/config.yaml"
+mkchange() {  # <folder under changes/> <title> <state.json or "">
+  mkdir -p "$BS/changes/$1"
+  printf '# Proposal: %s\n' "$2" > "$BS/changes/$1/proposal.md"
+  [ -n "$3" ] && printf '%s\n' "$3" > "$BS/changes/$1/state.json"
+  return 0
+}
+mkchange 010-prop "Proposed" '{"phase":"proposal","phases":{"proposal":{"status":"approved"}}}'
+mkchange 011-tasks "Tasked" '{"phase":"tasks","phases":{"proposal":{"status":"approved"}}}'
+printf -- '- [ ] T1\n  Estimate: 3h · Actual: —\n- [ ] T2\n  Estimate: 2h · Actual: —\n' > "$BS/changes/011-tasks/tasks.md"
+mkchange 012-build "Broken build" '{"phase":"build","phases":{"build":{"status":"in_progress","tasks":{"done":1,"total":2,"failed":1}}}}'
+mkchange 013-verify "Verifying" '{"phase":"verify","phases":{"build":{"status":"done","tasks":{"done":1,"total":1,"failed":0}},"verify":{"status":"running"}}}'
+mkchange 014-nostate "No state" ''
+mkchange 015-merged "Merged" '{"phase":"pr","phases":{"verify":{"status":"passed"},"pr":{"status":"merged"}}}'
+mkchange archive/009-old "Old one" '{"phase":"archived","phases":{"verify":{"status":"passed"},"pr":{"status":"raised"},"archived":{"status":"done"}}}'
+pm release new "$BS" 1.0.0 --target 2026-12-20 > /dev/null
+pm release new "$BS" 2.0.0 --target 2026-12-10 > /dev/null
+pm release add "$BS" 1.0.0 010-prop && pm release add "$BS" 1.0.0 009-old && pm release add "$BS" 2.0.0 013-verify
+bi() { pm item new "$BS" "$@" | cut -c1-5; }
+i1="$(bi spike "Spike one" --owner @a --estimate 4h --billable yes)"; pm release add "$BS" 1.0.0 "$i1"
+pm item log "$BS" "$i1" 2h "work" --who @a
+i2="$(bi kt "Handover" --owner @b --billable no)"; pm item set "$BS" "$i2" release 2.0.0 > /dev/null
+pm item log "$BS" "$i2" 1h "kt" --who @b
+i3="$(bi support "Ticket" --billable yes)"
+i4="$(bi other "Finished" --billable yes)"
+i5="$(bi other "Dropped one")"
+i6="$(bi meeting "Standup" --owner @pm --mode capacity --capacity 20%)"
+i7="$(bi other "Doing thing" --billable yes)"
+setst() { sed -i "s/^\*\*Status:\*\* todo$/**Status:** $2/" "$(ls -d $BS/items/$1-*)/item.md"; }
+setst "$i2" doing; setst "$i3" blocked; setst "$i4" done; setst "$i5" dropped; setst "$i7" doing
+pm board "$BS" --json > "$TMP/board.json"; bj=$?
+bjf=0; [ -e "$BS/BOARD.md" ] && bjf=1
+got="$(python3 - "$TMP/board.json" <<'PY' | tr -d '\r'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+out = []
+for r in d["releases"]:
+    out.append("%s:%s:%s" % (r["version"], r["target"], ",".join("%s=%s" % (x["id"], x["column"]) for x in r["rows"])))
+out.append("U:" + ",".join("%s=%s" % (x["id"], x["column"]) for x in d["unplanned"]))
+out.append("C:" + ",".join("%s/%s/%s" % (c["id"], c["owner"], c["capacity"]) for c in d["capacity"]))
+rows = {x["id"]: x for r in d["releases"] for x in r["rows"]}
+rows.update({x["id"]: x for x in d["unplanned"]})
+s, k, t = rows["I-001"], rows["I-002"], rows["011-tasks"]
+out.append("H:%s/%s/%s %s/%s/%s %s/%s %s/%s %s" % (s["estimateHours"], s["actualHours"], s["billable"],
+           k["estimateHours"], k["actualHours"], k["billable"], t["estimateHours"], t["actualHours"],
+           rows["I-003"]["actualHours"], rows["010-prop"]["billable"], s["link"]))
+print("\n".join(out))
+PY
+)"
+want="2.0.0:2026-12-10:013-verify=Doing,I-002=Doing
+1.0.0:2026-12-20:010-prop=To do,I-001=To do,009-old=Done
+U:011-tasks=To do,014-nostate=To do,I-007=Doing,012-build=Blocked,I-003=Blocked,015-merged=Done,I-004=Done
+C:I-006/@pm/20%
+H:4.0/2.0/True None/1.0/False 5.0/None None/None .specclaw/items/I-001-spike-spike-one"
+printf '%s\n---\n%s\n' "$got" "$want" > "$TMP/out"
+check "AC-11 board --json: columns per phase and status, release sections by target, dropped hidden, capacity listed, no file" \
+  '[ "$bj" = 0 ] && [ "$bjf" = 0 ] && [ "$got" = "$want" ] && ! grep -q "I-005" "$TMP/board.json"'
+
+bp="$(pm board "$BS")"; bm=$?
+cp "$BS/BOARD.md" "$TMP/out" 2>/dev/null
+check "AC-11 BOARD.md: section per release then Unplanned, capacity and totals lines, dropped hidden" \
+  '[ "$bm" = 0 ] && [ "$bp" = "$BS/BOARD.md" ] && grep -qx "# Board" "$BS/BOARD.md" \
+   && [ "$(grep "^## " "$BS/BOARD.md" | tr "\n" "|")" = "## 2.0.0 — target 2026-12-10 — planning|## 1.0.0 — target 2026-12-20 — planning|## Unplanned|## Capacity|" ] \
+   && grep -qx "| Id | Kind | Title | Owner | Column | Est | Actual | Billable |" "$BS/BOARD.md" \
+   && grep -qx "| I-001 | spike | Spike one | @a | To do | 4h | 2h | yes |" "$BS/BOARD.md" \
+   && grep -qx "| 011-tasks | change | Tasked | — | To do | 5h | — | — |" "$BS/BOARD.md" \
+   && grep -qx "Totals: estimate 4h · actual 2h · billable 2h · non-billable 0h" "$BS/BOARD.md" \
+   && grep -qx "Totals: estimate 0h · actual 1h · billable 0h · non-billable 1h" "$BS/BOARD.md" \
+   && grep -qx -- "- I-006 Standup: @pm 20%" "$BS/BOARD.md" && ! grep -q "Dropped one" "$BS/BOARD.md"'
+
+# AC-12 output path: tracked file on main, git-path copy on a change branch
+git add -A >/dev/null && git commit -qm fixture && git checkout -q -b specclaw/x
+rm -f "$BS/BOARD.md"
+gp="$(git rev-parse --path-format=absolute --git-path specclaw-BOARD.md)"
+xp="$(pm board "$BS")"; xr=$?
+echo "$xp vs $gp" > "$TMP/out"
+check "AC-12 on specclaw/x board writes the git-path copy, not .specclaw/BOARD.md" \
+  '[ "$xr" = 0 ] && [ "$xp" = "$gp" ] && [ -f "$gp" ] && grep -qx "# Board" "$gp" && [ ! -e "$BS/BOARD.md" ]'
+git checkout -q main && rm -f "$gp"
+mp="$(pm board "$BS")"
+check "AC-12 on main board writes .specclaw/BOARD.md" '[ "$mp" = "$BS/BOARD.md" ] && [ -f "$BS/BOARD.md" ] && [ ! -e "$gp" ]'
 
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1
