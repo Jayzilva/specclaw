@@ -113,5 +113,77 @@ check "meeting capacity needs --capacity; mode on non-meeting exits 2" \
 
 # --- T2..T4 tests are appended below (close/drop/occur/show/list, ask/decline, releases, board) ---
 
+# --- T2: close, drop, occur, show, list, ask/decline (AC-6, AC-7, AC-13) ----
+
+# AC-6 each type: close without evidence exits 1 (status unchanged); with evidence exits 0, done
+ok=1
+for spec in "spike:s/^_pending_$/Use option A./" "kt:s/^Signed off:$/Signed off: @lead 2026-12-07/" \
+            "meeting:" "release-plan:s/^Approved:$/Approved: @pm 2026-12-07/" \
+            "customer-release:s/^Client accepted:$/Client accepted: @client 2026-12-07/" \
+            "support:s/^_What was done._$/Restarted the job./" "other:s/^_What happened._$/Shipped it./"; do
+  t="${spec%%:*}"; ed="${spec#*:}"
+  d="$(pm item new "$SC" "$t" "Close $t")"; f="$(item_md "$d")"; id="${d:0:5}"
+  if [ "$t" != meeting ]; then
+    pm item close "$SC" "$id" > "$TMP/out" 2>&1; rc=$?
+    [ "$rc" = 1 ] && grep -qx "\*\*Status:\*\* todo" "$f" && grep -q "cannot close" "$TMP/out" || { ok=0; echo "  no-evidence $t rc=$rc"; }
+    sed -i "$ed" "$f"
+  fi
+  pm item close "$SC" "$id" > "$TMP/out" 2>&1; rc=$?
+  [ "$rc" = 0 ] && grep -qx "\*\*Status:\*\* done" "$f" || { ok=0; echo "  evidence $t rc=$rc"; cat "$TMP/out"; }
+done
+fs="$(pm item new "$SC" spike "Forced spike" --estimate 2h)"; f="$(item_md "$fs")"
+pm item log "$SC" "${fs:0:5}" 1h "looked"
+pm item close "$SC" "${fs:0:5}" --force "timebox ran out"; rc=$?
+check "AC-6 seven types: no evidence exits 1 and status unchanged, evidence closes; --force logs reason" \
+  '[ "$ok" = 1 ] && [ "$rc" = 0 ] && grep -qx "\*\*Status:\*\* done" "$f" \
+   && grep -q "^- [0-9-]* · @unknown · 0h · Closed without evidence: timebox ran out$" "$f" \
+   && grep -qx "Estimate: 2h · Actual: 1h" "$f"'
+
+# drop needs a reason; with one, Status dropped and a 0h log line
+dd="$(pm item new "$SC" other "Drop me")"; f="$(item_md "$dd")"
+pm item drop "$SC" "${dd:0:5}" "" > "$TMP/out" 2>&1; r1=$?
+pm item drop "$SC" "${dd:0:5}" > "$TMP/out" 2>&1; r2=$?
+pm item drop "$SC" "${dd:0:5}" "not needed"; r3=$?
+check "drop without a reason exits 2; with one sets dropped and logs it" \
+  '[ "$r1" = 2 ] && [ "$r2" = 2 ] && [ "$r3" = 0 ] && grep -qx "\*\*Status:\*\* dropped" "$f" \
+   && grep -q "· 0h · Dropped: not needed$" "$f"'
+
+# AC-7 default mode from config, capacity needs --capacity, occur on series+client only
+dm="$(pm item new "$SC" meeting "Default mode")"
+pm item new "$SC" meeting "Cap" --mode capacity > "$TMP/out" 2>&1; rcap=$?
+sc="$(pm item new "$SC" meeting "Client weekly" --mode series+client --release 1.0.0 --billable yes)"
+scf="$(item_md "$sc")"; cp "$scf" "$TMP/series"
+oc="$(pm item occur "$SC" "${sc:0:5}" "Client weekly 8 Dec" --date 2026-12-08 --owner @pm)"; roc=$?
+ocf="$(item_md "$oc")"
+pm item occur "$SC" "${dm:0:5}" "Nope" --date 2026-12-08 > "$TMP/out" 2>&1; rplain=$?
+check "AC-7 default mode series; capacity needs --capacity; occur makes a linked occurrence; plain series exits 2" \
+  'grep -qx "\*\*Mode:\*\* series" "$(item_md "$dm")" && [ "$rcap" = 2 ] && [ "$roc" = 0 ] \
+   && grep -qx "\*\*Mode:\*\* occurrence" "$ocf" && grep -qx "\*\*Links:\*\* ${sc:0:5}" "$ocf" \
+   && grep -qx "\*\*Due:\*\* 2026-12-08" "$ocf" && grep -qx "\*\*Release:\*\* 1.0.0" "$ocf" \
+   && grep -qx "\*\*Billable:\*\* yes" "$ocf" && cmp -s "$scf" "$TMP/series" && [ "$rplain" = 2 ]'
+
+# show prints header, plan, log; bad log line reported on stderr without failing
+f="$(item_md "$kt")"; echo "- garbage line" >> "$f"
+pm item show "$SC" "${kt:0:5}" > "$TMP/show" 2> "$TMP/err"; rs=$?
+pm item list "$SC" --type kt --status todo > "$TMP/list"; rl=$?
+empty="$(pm item list "$SC" --release 9.9.9)"; re=$?
+check "show prints header/plan/log and flags bad log lines; list filters and formats" \
+  '[ "$rs" = 0 ] && grep -qx "\*\*Type:\*\* kt" "$TMP/show" && grep -qx "Estimate: — · Actual: 3h" "$TMP/show" \
+   && grep -q "^bad log line [0-9]*: - garbage line$" "$TMP/err" && [ "$rl" = 0 ] \
+   && grep -qx "${kt:0:5}  kt  todo  Handover  owner=@dev-b  est=—  actual=3h  billable=no" "$TMP/list" \
+   && ! grep -q "  spike  " "$TMP/list" && [ "$re" = 0 ] && [ -z "$empty" ]'
+
+# AC-13 ask / decline
+a1="$(pm ask "$SC" 050-fresh)"
+pm decline "$SC" 050-fresh && pm decline "$SC" 050-fresh
+a2="$(pm ask "$SC" 050-fresh)"
+pm item new "$SC" spike "Linked" --link "040-other, 051-linked" > /dev/null
+a3="$(pm ask "$SC" 051-linked)"
+a4="$(pm ask "$SC" 051-link)"
+check "AC-13 ask for fresh, skip after decline (one line), skip when an item links the change" \
+  '[ "$a1" = ask ] && [ "$a2" = skip ] && [ "$(grep -cx 050-fresh $SC/pm/declined)" = 1 ] \
+   && [ "$a3" = skip ] && [ "$a4" = ask ]'
+
+
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

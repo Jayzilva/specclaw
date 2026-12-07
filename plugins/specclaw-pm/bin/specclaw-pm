@@ -10,6 +10,14 @@
 #   specclaw-pm item set <dir> <id> <field> <value>       update one header field
 #   specclaw-pm item log <dir> <id> <hours> "<note>" [--who @h] [--date YYYY-MM-DD]
 #                                                         append a log line, rewrite Actual
+#   specclaw-pm item close <dir> <id> [--force "<reason>"] set done if the type's done check passes
+#   specclaw-pm item drop <dir> <id> "<reason>"           set dropped, log the reason
+#   specclaw-pm item occur <dir> <series-id> "<title>" --date YYYY-MM-DD [--owner @h] [--estimate 1h]
+#                                                         new occurrence of a series+client meeting
+#   specclaw-pm item show <dir> <id>                      print header, plan line and log
+#   specclaw-pm item list <dir> [--type T] [--release V] [--status S]
+#   specclaw-pm ask <dir> <change>                        print ask or skip (PM planning prompt)
+#   specclaw-pm decline <dir> <change>                    record that PM planning was declined
 # Exit: 0 ok, 1 refused, 2 usage or validation error.
 import argparse
 import datetime
@@ -456,7 +464,12 @@ def item_log(a):
     who = one_line(a.who or "@unknown", "who") or "@unknown"
     day = date_arg(a.date) if a.date else datetime.date.today().isoformat()
     entry = "- %s · %s · %s · %s" % (day, who, fmt_hours(h), note)
-    text = read_text(path)
+    write_atomic(path, append_log(read_text(path), entry))
+    return 0
+
+
+def append_log(text, entry):
+    """Text with `entry` appended under ## Log (created if missing) and Actual rewritten."""
     lines = text.split("\n")
     b = log_bounds(lines)
     if b is None:
@@ -472,7 +485,209 @@ def item_log(a):
         if k == len(lines) - 1:
             lines.append("")
     text = "\n".join(lines)
-    write_atomic(path, set_plan(text, actual=fmt_hours(sum_log(text))))
+    return set_plan(text, actual=fmt_hours(sum_log(text)))
+
+
+# ---------------------------------------------------------------------------
+# close / drop / occur / show / list
+# ---------------------------------------------------------------------------
+
+def _is_placeholder(line):
+    s = line.strip()
+    if s.startswith("- "):
+        s = s[2:].strip()
+    return s == "" or (len(s) >= 2 and s.startswith("_") and s.endswith("_"))
+
+
+def section_has_text(text, heading):
+    """True when `## heading` exists and holds a line that is not blank, a _hint_ or a comment."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    lines = text.split("\n")
+    for i, ln in enumerate(lines):
+        if ln.strip() == "## " + heading:
+            for body in lines[i + 1:]:
+                if body.startswith("## "):
+                    break
+                if not _is_placeholder(body):
+                    return True
+            return False
+    return False
+
+
+def signed_line(text, label):
+    """True when a line `<label>: <non-empty, non-placeholder>` exists."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    for m in re.finditer(r"^" + re.escape(label) + r":[ \t]*(.*?)[ \t]*$", text, re.M):
+        if not _is_placeholder(m.group(1)):
+            return True
+    return False
+
+
+# type -> (check(text) -> bool, missing evidence description)
+DONE_CHECKS = {
+    "spike": (lambda t: section_has_text(t, "Decision"), "## Decision has no decision text"),
+    "kt": (lambda t: signed_line(t, "Signed off"), "no `Signed off: <who> <date>` line"),
+    "meeting": (lambda t: True, ""),
+    "release-plan": (lambda t: signed_line(t, "Approved"), "no `Approved: <who> <date>` line"),
+    "customer-release": (lambda t: signed_line(t, "Client accepted"),
+                         "no `Client accepted: <who> <date>` line"),
+    "support": (lambda t: section_has_text(t, "Resolution"), "## Resolution has no text"),
+    "other": (lambda t: section_has_text(t, "Outcome"), "## Outcome has no text"),
+}
+
+
+def _today():
+    return datetime.date.today().isoformat()
+
+
+def item_close(a):
+    path = find_item(a.dir, a.id)
+    text = read_text(path)
+    typ = get_field(text, "Type") or ""
+    if typ not in DONE_CHECKS:
+        raise Usage("item %s has unknown type %r" % (a.id, typ))
+    if a.force is not None:
+        reason = one_line(a.force, "reason")
+        if not reason:
+            raise Usage("--force needs a reason")
+        text = append_log(text, "- %s · @unknown · 0h · Closed without evidence: %s" % (_today(), reason))
+    else:
+        check, missing = DONE_CHECKS[typ]
+        if not check(text):
+            raise Refused("cannot close %s (%s): %s; add the evidence or use --force \"<reason>\""
+                          % (a.id, typ, missing))
+    write_atomic(path, set_field(text, "Status", "done"))
+    return 0
+
+
+def item_drop(a):
+    reason = one_line(a.reason or "", "reason")
+    if not reason:
+        raise Usage("drop needs a reason")
+    path = find_item(a.dir, a.id)
+    text = append_log(read_text(path), "- %s · @unknown · 0h · Dropped: %s" % (_today(), reason))
+    write_atomic(path, set_field(text, "Status", "dropped"))
+    return 0
+
+
+def item_occur(a):
+    path = find_item(a.dir, a.series)
+    text = read_text(path)
+    if get_field(text, "Type") != "meeting" or get_field(text, "Mode") != "series+client":
+        raise Usage("item occur needs a meeting with Mode series+client; %s is not one" % a.series)
+    sid = get_field(text, "Id") or a.series
+    ns = argparse.Namespace(
+        dir=a.dir, type="meeting", title=a.title, release=get_field(text, "Release") or None,
+        owner=a.owner, due=date_arg(a.date), estimate=a.estimate,
+        billable=(get_field(text, "Billable") or None), link=[sid], mode="occurrence", capacity=None)
+    return item_new(ns)
+
+
+def iter_items(specclaw_dir):
+    """(folder name, item.md path) sorted by id."""
+    d = items_dir(specclaw_dir)
+    out = []
+    if os.path.isdir(d):
+        for name in os.listdir(d):
+            m = ID_DIR_RE.match(name)
+            p = os.path.join(d, name, "item.md")
+            if m and os.path.isfile(p):
+                out.append((int(m.group(1)), name, p))
+    return [(n, p) for _, n, p in sorted(out)]
+
+
+def item_show(a):
+    path = find_item(a.dir, a.id)
+    text = read_text(path)
+    lines = text.split("\n")
+    title = next((ln for ln in lines if ln.startswith("# ")), None)
+    if title:
+        print(title)
+    for label in LABELS:
+        v = get_field(text, label)
+        if v is not None:
+            print(field_line(label, v))
+    est, act = get_plan(text)
+    print("Estimate: %s · Actual: %s" % (est or "—", act or "0h"))
+    b = log_bounds(lines)
+    print("## Log")
+    if b:
+        for i in range(b[0], b[1]):
+            ln = lines[i]
+            if not ln.strip():
+                continue
+            m = LOG_LINE_RE.match(ln)
+            if m and parse_hours(m.group(3)) is not None:
+                print(ln)
+            else:
+                print("bad log line %d: %s" % (i + 1, ln), file=sys.stderr)
+    return 0
+
+
+def item_list(a):
+    for name, path in iter_items(a.dir):
+        text = read_text(path)
+        typ = get_field(text, "Type") or ""
+        status = get_field(text, "Status") or ""
+        if a.type and typ != a.type:
+            continue
+        if a.release and (get_field(text, "Release") or "") != a.release:
+            continue
+        if a.status and status != a.status:
+            continue
+        iid = get_field(text, "Id") or name[:5]
+        title = next((ln[len("# Item: "):] if ln.startswith("# Item: ") else ln[2:]
+                      for ln in text.split("\n") if ln.startswith("# ")), "")
+        est, act = get_plan(text)
+        print("%s  %s  %s  %s  owner=%s  est=%s  actual=%s  billable=%s" % (
+            iid, typ, status, title, get_field(text, "Owner") or "—", est or "—", act or "0h",
+            get_field(text, "Billable") or "—"))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# ask / decline: whether to offer PM planning for a change
+# ---------------------------------------------------------------------------
+
+def _declined_path(specclaw_dir):
+    return os.path.join(specclaw_dir, "pm", "declined")
+
+
+def _declined(specclaw_dir):
+    try:
+        return [ln.strip() for ln in read_text(_declined_path(specclaw_dir)).split("\n") if ln.strip()]
+    except OSError:
+        return []
+
+
+def _change_arg(s):
+    s = one_line(s or "", "change")
+    if not s:
+        raise Usage("change name is empty")
+    return s
+
+
+def cmd_ask(a):
+    change = _change_arg(a.change)
+    if change in _declined(a.dir):
+        print("skip")
+        return 0
+    for _, path in iter_items(a.dir):
+        links = get_field(read_text(path), "Links") or ""
+        if change in [x.strip() for x in links.split(",")]:
+            print("skip")
+            return 0
+    print("ask")
+    return 0
+
+
+def cmd_decline(a):
+    change = _change_arg(a.change)
+    names = _declined(a.dir)
+    if change in names:
+        return 0
+    os.makedirs(os.path.dirname(_declined_path(a.dir)), exist_ok=True)
+    write_atomic(_declined_path(a.dir), "".join(n + "\n" for n in names + [change]))
     return 0
 
 
@@ -528,12 +743,70 @@ def _add_item_log(sub):
     p.set_defaults(func=item_log)
 
 
+def _add_item_close(sub):
+    p = sub.add_parser("close", help="set done when the type's done check passes")
+    p.add_argument("dir")
+    p.add_argument("id")
+    p.add_argument("--force", metavar="REASON")
+    p.set_defaults(func=item_close)
+
+
+def _add_item_drop(sub):
+    p = sub.add_parser("drop", help="set dropped with a reason")
+    p.add_argument("dir")
+    p.add_argument("id")
+    p.add_argument("reason", nargs="?", default="")
+    p.set_defaults(func=item_drop)
+
+
+def _add_item_occur(sub):
+    p = sub.add_parser("occur", help="new occurrence of a series+client meeting")
+    p.add_argument("dir")
+    p.add_argument("series")
+    p.add_argument("title")
+    p.add_argument("--date", required=True)
+    p.add_argument("--owner")
+    p.add_argument("--estimate")
+    p.set_defaults(func=item_occur)
+
+
+def _add_item_show(sub):
+    p = sub.add_parser("show", help="print one item")
+    p.add_argument("dir")
+    p.add_argument("id")
+    p.set_defaults(func=item_show)
+
+
+def _add_item_list(sub):
+    p = sub.add_parser("list", help="one line per item")
+    p.add_argument("dir")
+    p.add_argument("--type")
+    p.add_argument("--release")
+    p.add_argument("--status")
+    p.set_defaults(func=item_list)
+
+
+def _add_ask(sub):
+    p = sub.add_parser("ask", help="print ask or skip for a change")
+    p.add_argument("dir")
+    p.add_argument("change")
+    p.set_defaults(func=cmd_ask)
+
+
+def _add_decline(sub):
+    p = sub.add_parser("decline", help="record that PM planning was declined for a change")
+    p.add_argument("dir")
+    p.add_argument("change")
+    p.set_defaults(func=cmd_decline)
+
+
 # group -> list of adders; None is the top level.
 COMMANDS = {
-    None: [_add_next],
-    "item": [_add_item_new, _add_item_set, _add_item_log],
+    None: [_add_next, _add_ask, _add_decline],
+    "item": [_add_item_new, _add_item_set, _add_item_log, _add_item_close, _add_item_drop,
+             _add_item_occur, _add_item_show, _add_item_list],
 }
-GROUP_HELP = {"item": "items: new, set, log"}
+GROUP_HELP = {"item": "items: new, set, log, close, drop, occur, show, list"}
 
 
 def build_parser():
@@ -552,6 +825,9 @@ def build_parser():
 
 
 def main(argv):
+    for stream in (sys.stdout, sys.stderr):  # item text holds "·" and "—"; Windows defaults to cp1252
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     a = build_parser().parse_args(argv)
     try:
         return a.func(a) or 0

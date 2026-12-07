@@ -24,7 +24,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 2 — Item lifecycle
 
-- [ ] `T2` — Item lifecycle: `item close/drop/occur/show/list`, per-type done checks, meeting modes, `ask`/`decline`, tests (AC-6, AC-7, AC-13)
+- [x] `T2` — Item lifecycle: `item close/drop/occur/show/list`, per-type done checks, meeting modes, `ask`/`decline`, tests (AC-6, AC-7, AC-13)
   - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
   - Estimate: medium
   - Kind: backend
