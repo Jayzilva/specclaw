@@ -294,6 +294,7 @@ mkchange 013-verify "Verifying" '{"phase":"verify","phases":{"build":{"status":"
 mkchange 014-nostate "No state" ''
 mkchange 015-merged "Merged" '{"phase":"pr","phases":{"verify":{"status":"passed"},"pr":{"status":"merged"}}}'
 mkchange archive/009-old "Old one" '{"phase":"archived","phases":{"verify":{"status":"passed"},"pr":{"status":"raised"},"archived":{"status":"done"}}}'
+mkchange archive/008-legacy "Legacy, archived before state.json existed" ''
 pm release new "$BS" 1.0.0 --target 2026-12-20 > /dev/null
 pm release new "$BS" 2.0.0 --target 2026-12-10 > /dev/null
 pm release add "$BS" 1.0.0 010-prop && pm release add "$BS" 1.0.0 009-old && pm release add "$BS" 2.0.0 013-verify
@@ -330,11 +331,11 @@ PY
 )"
 want="2.0.0:2026-12-10:013-verify=Doing,I-002=Doing
 1.0.0:2026-12-20:010-prop=To do,I-001=To do,009-old=Done
-U:011-tasks=To do,014-nostate=To do,I-007=Doing,012-build=Blocked,I-003=Blocked,015-merged=Done,I-004=Done
+U:011-tasks=To do,014-nostate=To do,I-007=Doing,012-build=Blocked,I-003=Blocked,008-legacy=Done,015-merged=Done,I-004=Done
 C:I-006/@pm/20%
 H:4.0/2.0/True None/1.0/False 5.0/None None/None .specclaw/items/I-001-spike-spike-one"
 printf '%s\n---\n%s\n' "$got" "$want" > "$TMP/out"
-check "AC-11 board --json: columns per phase and status, release sections by target, dropped hidden, capacity listed, no file" \
+check "AC-11 board --json: columns per phase and status (archived folder without state is Done), release sections by target, dropped hidden, capacity listed, no file" \
   '[ "$bj" = 0 ] && [ "$bjf" = 0 ] && [ "$got" = "$want" ] && ! grep -q "I-005" "$TMP/board.json"'
 
 bp="$(pm board "$BS")"; bm=$?

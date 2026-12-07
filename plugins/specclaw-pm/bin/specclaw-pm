@@ -1105,9 +1105,12 @@ ITEM_COLUMN = {"todo": "To do", "doing": "Doing", "blocked": "Blocked", "done": 
 CHANGE_EST_RE = re.compile(r"Estimate:\**[ \t]*(\d+(?:\.\d+)?[ \t]*[A-Za-z]+)")
 
 
-def change_column(state):
+def change_column(state, archived=False):
     """Board column for a change's state.json dict (None when the file is missing). The only place
-    that maps core phases to columns."""
+    that maps core phases to columns. A folder under changes/archive/ is Done whatever its state says:
+    archived changes from before state.json existed have none."""
+    if archived:
+        return "Done"
     if not state:
         return "To do"
     phases = state.get("phases") or {}
@@ -1219,7 +1222,7 @@ def board_data(specclaw_dir):
     for name, p in iter_changes(specclaw_dir):
         human, steps, actual = pm_steps.board_info(specclaw_dir, name)
         rows.append({"id": name, "kind": "change", "title": change_title(p), "owner": None,
-                     "column": change_column(_read_state(p)), "release": change_rel.get(name),
+                     "column": change_column(_read_state(p), os.path.basename(os.path.dirname(p)) == "archive"), "release": change_rel.get(name),
                      "estimateHours": _change_estimate(p), "actualHours": actual, "billable": None,
                      "human": human, "steps": steps,
                      "link": _link(specclaw_dir, p)})
