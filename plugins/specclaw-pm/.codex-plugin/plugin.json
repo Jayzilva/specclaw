@@ -1,6 +1,6 @@
 {
   "name": "specclaw-pm",
-  "version": "0.9.17",
+  "version": "0.9.18",
   "description": "Planning layer for specclaw: typed non-dev work items (spike, KT, meeting, release plan, customer release, support), releases and one board beside dev changes.",
   "author": {
     "name": "Chandima Ranaweera",
