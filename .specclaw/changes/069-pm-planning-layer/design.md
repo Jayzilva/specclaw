@@ -179,7 +179,7 @@ pm:
 
 - [x] `H1` requirements-gathering · @ba · Estimate: 3h · Actual: 4h
 - [x] `H2` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done
-- [~] `H3` peer-review · @dev-b · Estimate: 1h · Actual: 0.5h · auto: pr raised
+- [~] `H3` peer-review · @dev-b · Estimate: 1h · Actual: 0.5h · auto: pr
 - [ ] `H4` qa · @qa · Estimate: 4h · Actual: 0h
 - [-] `H5` deployment · @devops · Estimate: — · Actual: 0h · skipped: library, nothing to deploy
 
@@ -189,6 +189,8 @@ pm:
 - 2026-12-10 · @dev-b · 0.5h · H3 first pass
 ```
 
+The steps code is a module, `lib/pm_steps.py`, imported by the bin (the bin reached 1500 lines, and a
+single file had stopped fitting a build agent's context). It has its own suite, `tests/run-steps-tests.sh`.
 Steps live outside the change folder, so core's change readers and `specclaw-parse-tasks` never see
 them. They use `H<n>` ids rather than `T<n>`. The config reader gains a third level for
 `pm.steps.roles.<step>` and `pm.steps.profiles.<name>`, and inline `[a, b]` lists (block lists are

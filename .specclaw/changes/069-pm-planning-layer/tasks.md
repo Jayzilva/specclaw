@@ -74,18 +74,18 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 7 — Human steps: model and editing
 
-- [ ] `T9` — Human steps model: catalogue + default roles, 3-level config (`pm.steps.*`), profiles, `steps init/add/skip/set/show`, tests (AC-17, AC-18 except log)
-  - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
+- [x] `T9` — Human steps model: catalogue + default roles, 3-level config (`pm.steps.*`), profiles, `steps init/add/skip/set/show`, tests (AC-17, AC-18 except log)
+  - Files: plugins/specclaw-pm/lib/pm_steps.py, plugins/specclaw-pm/tests/run-steps-tests.sh, plugins/specclaw-pm/bin/specclaw-pm
   - Estimate: medium
   - Kind: backend
   - Context: 59000
   - Depends: T4
-  - Notes: spec FR-25..FR-28, design "Human steps (amendment)". File `.specclaw/steps/<change>.md`, never inside the change folder. Step line grammar exactly as FR-25; parse and rewrite one line at a time, atomic writes. Size from the change's state.json `size` (missing → architectural). Config reader: extend block-scoped `pm:` read to a third level and inline/block lists; keep the decoy-block test passing.
+  - Notes: spec FR-25..FR-28, design "Human steps (amendment)". File `.specclaw/steps/<change>.md`, never inside the change folder. Step line grammar exactly as FR-25; parse and rewrite one line at a time, atomic writes. Size from the change's state.json `size` (missing → architectural). The steps code lives in `lib/pm_steps.py` (imported by the bin via a sys.path entry for `../lib`), with its own suite `tests/run-steps-tests.sh`, so later tasks never read the whole 1500-line bin: read only its helper signatures (`grep -n '^def \|^class \|^COMMANDS'`) and the `COMMANDS` table, then add the `steps` subcommand group there. Config reader: extend block-scoped `pm:` read to a third level and inline/block lists; keep the decoy-block test passing.
 
 ### Wave 8 — Human steps: work, who-may-tick, auto rules
 
 - [ ] `T10` — `steps start/block/tick/log/sync`, per-project who-may-tick rule, auto rules from state.json, tests (AC-18 log part, AC-19, AC-20)
-  - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
+  - Files: plugins/specclaw-pm/lib/pm_steps.py, plugins/specclaw-pm/tests/run-steps-tests.sh, plugins/specclaw-pm/bin/specclaw-pm
   - Estimate: medium
   - Kind: backend
   - Context: 59000
@@ -95,12 +95,12 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 ### Wave 9 — Human steps on the board
 
 - [ ] `T11` — Board and ask integration: `human` done/total, steps in `--json`, change actualHours from steps, `Human` column, board runs sync first, `ask` skips when a steps file exists (AC-21)
-  - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-pm-tests.sh
+  - Files: plugins/specclaw-pm/lib/pm_steps.py, plugins/specclaw-pm/tests/run-steps-tests.sh, plugins/specclaw-pm/bin/specclaw-pm
   - Estimate: small
   - Kind: backend
   - Context: 55000
   - Depends: T10
-  - Notes: FR-32, FR-33 (ask part). Existing AC-11/AC-12 board tests must stay green; update expected table header for the new column.
+  - Notes: FR-32, FR-33 (ask part). Read only the board section of the bin (`grep -n` for `def board`, `change_column`, `board_rows`) plus `lib/pm_steps.py`; the bin is too large to read whole. Board calls a `pm_steps` function for each change's steps. Existing AC-11/AC-12 board tests in run-pm-tests.sh must stay green; update the expected table header for the new column there.
 
 ### Wave 10 — Human steps: skills, docs, config, core wording
 
@@ -120,7 +120,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
   - Kind: config
   - Context: 45000
   - Depends: T12
-  - Notes: append specclaw-pm to the AC-7 list in run-plugin-split-tests.sh. Version bump as its own commit `chore: bump version to 0.9.18`. CI step `bash plugins/specclaw-pm/tests/run-pm-tests.sh`. Run run-plugin-split-tests.sh, run-description-lint-tests.sh, run-codex-plugin-tests.sh and run-pm-tests.sh.
+  - Notes: append specclaw-pm to the AC-7 list in run-plugin-split-tests.sh. Version bump as its own commit `chore: bump version to 0.9.18`. CI steps `bash plugins/specclaw-pm/tests/run-pm-tests.sh` and `bash plugins/specclaw-pm/tests/run-steps-tests.sh`. Run run-plugin-split-tests.sh, run-description-lint-tests.sh, run-codex-plugin-tests.sh and run-pm-tests.sh.
 
 ### Wave 12 — Changelog
 
