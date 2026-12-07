@@ -1,12 +1,14 @@
 {
   "change": "070-psa-file-sync",
-  "phase": "tasks",
+  "phase": "verify",
   "branch": "",
   "size": "architectural",
   "phases": {
     "proposal": {"status":"approved","at":"2026-12-07T10:31:38Z"},
     "spec": {"status":"done","at":"2026-12-07T10:33:49Z"},
     "design": {"status":"done","at":"2026-12-07T10:34:03Z"},
-    "tasks": {"status":"done","at":"2026-12-07T10:34:17Z"}
+    "tasks": {"status":"done","at":"2026-12-07T10:34:17Z"},
+    "build": {"status":"done","at":"2026-12-07T11:50:03Z"},
+    "verify": {"status":"passed","at":"2026-12-07T12:29:18Z","verdict":"PASS"}
   }
 }

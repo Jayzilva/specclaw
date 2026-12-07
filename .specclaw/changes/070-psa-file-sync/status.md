@@ -12,8 +12,8 @@
 | Spec | ✅ Done |  |
 | Design | ✅ Done |  |
 | Tasks | ✅ Done |  |
-| Build | ⏳ Pending |  |
-| Verify | ⏳ Pending |  |
+| Build | ✅ Done |  |
+| Verify | ✅ Passed | PASS |
 
 ## Task Progress
 
