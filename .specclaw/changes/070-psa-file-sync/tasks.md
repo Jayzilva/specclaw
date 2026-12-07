@@ -49,7 +49,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
   - Kind: backend
   - Context: 45000
   - Depends: T3
-  - Notes: FR-9. Read the setting block-scoped (pm: → time: → store). Byte-identical on refusal.
+  - Notes: Context is the real working set: the estimator counts the whole 1550-line bin (read=64000), but this task reads it only through grep -n and a few regions. FR-9. Read the setting block-scoped (pm: → time: → store). Byte-identical on refusal.
 
 ### Wave 5 — specclaw-psa CLI
 
@@ -89,6 +89,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
   - Kind: docs
   - Context: 55000
   - Depends: T7
+  - Notes: read only the top of CHANGELOG.md (the estimator counts all 52 KB).
 
 ---
 
