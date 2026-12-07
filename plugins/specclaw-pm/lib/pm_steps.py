@@ -195,6 +195,39 @@ def read_steps_config(specclaw_dir):
     return cfg
 
 
+PSA_TIME_MSG = "time is kept in PSA for this project: use specclaw-psa time"
+
+
+def time_store(specclaw_dir):
+    """'file' or 'psa' from the pm: → time: → store: block (FR-9 of change 070); default 'file'."""
+    try:
+        text = read_text(os.path.join(specclaw_dir, "config.yaml"))
+    except OSError:
+        return "file"
+    in_pm = in_time = False
+    for raw in text.split("\n"):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw[0].isspace():
+            in_pm, in_time = re.match(r"^pm:\s*(#.*)?$", raw) is not None, False
+            continue
+        if not in_pm:
+            continue
+        m2 = re.match(r"^  ([A-Za-z0-9_+-]+):(.*)$", raw)
+        if m2:
+            in_time = m2.group(1) == "time" and _clean(m2.group(2)) == ""
+            continue
+        m4 = re.match(r"^    store:(.*)$", raw)
+        if in_time and m4:
+            return "psa" if _clean(m4.group(1)) == "psa" else "file"
+    return "file"
+
+
+def refuse_if_psa_time(specclaw_dir):
+    if time_store(specclaw_dir) == "psa":
+        raise Refused(PSA_TIME_MSG)
+
+
 def profiles(cfg):
     out = {k: list(v) for k, v in BUILTIN_PROFILES.items()}
     out.update(cfg["profiles"])
@@ -551,6 +584,7 @@ def step_log_hours(lines, n):
 
 
 def cmd_log(a):
+    refuse_if_psa_time(a.dir)
     who = who_arg(a.who)
     h = parse_hours(a.hours)
     if h is None or h <= 0:

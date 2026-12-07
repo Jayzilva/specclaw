@@ -238,6 +238,21 @@ apply_; r=$?
 check "AC-7 a fenced or unknown ref exits 2; failed task can move to in_progress" \
   '[ "$r" = 2 ] && [ "$(sums)" = "$S1" ] && { ops "{\"on_behalf_of\": \"@dev-a\", \"request\": \"orb-t7\", \"ops\": [{\"op\": \"task.status\", \"change\": \"102-picker\", \"ref\": \"T2\", \"status\": \"in_progress\"}]}"; apply_; } && grep -q "^- \[~\] \`T2\`" "$C2/tasks.md"'
 
+# --- AC-8 / FR-9: pm.time.store: psa refuses item log and steps log ------------------------------
+pm item log "$SC" I-001 2h "file mode works" --who @dev-a >/dev/null 2>&1
+check "AC-8 default store (file): item log writes Actual" 'grep -q "^- .* · @dev-a · 2h · file mode works" "$SC/items/"I-001-*/item.md'
+cp "$SC/config.yaml" "$TMP/config.bak"
+cat >> "$SC/config.yaml" <<'EOF'
+  time:
+    store: psa       # file | psa
+EOF
+S2="$(sums)"
+pm item log "$SC" I-001 3h "env setup" --who @dev-a >"$TMP/out" 2>"$TMP/err"; r1=$?
+pm steps log "$SC" 101-contract-link "$H" 1h "config" --who @dev-a >>"$TMP/out" 2>>"$TMP/err"; r2=$?
+check "AC-8 store psa: item log and steps log exit 1 pointing to specclaw-psa time; byte-identical" \
+  '[ "$r1" = 1 ] && [ "$r2" = 1 ] && [ "$(grep -c "time is kept in PSA for this project: use specclaw-psa time" "$TMP/err")" = 2 ] && [ "$(sums)" = "$S2" ]'
+cp "$TMP/config.bak" "$SC/config.yaml"
+
 rm -f "$TMP/out" "$TMP/err"
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

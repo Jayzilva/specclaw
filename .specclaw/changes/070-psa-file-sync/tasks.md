@@ -43,7 +43,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 4 — Time store switch
 
-- [ ] `T4` — `pm.time.store: psa` refuses `item log` and `steps log`; tests (AC-8)
+- [x] `T4` — `pm.time.store: psa` refuses `item log` and `steps log`; tests (AC-8)
   - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/lib/pm_steps.py, plugins/specclaw-pm/tests/run-apply-tests.sh
   - Estimate: small
   - Kind: backend

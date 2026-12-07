@@ -486,6 +486,7 @@ def sum_log(text):
 
 
 def item_log(a):
+    pm_steps.refuse_if_psa_time(a.dir)
     path = find_item(a.dir, a.id)
     h = hours_arg(a.hours)
     note = one_line(a.note, "note")
