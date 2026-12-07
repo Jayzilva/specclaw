@@ -308,7 +308,44 @@ check "sync() function returns False when nothing changed or no steps file" '[ "
 pm steps sync "$SC" 999-missing 2>/dev/null; r=$?
 check "steps sync of a change with no steps file exits 2" '[ "$r" = 2 ]'
 
-# --- T10/T11 tests are appended below ---
+# --- T11: board shows human steps, ask skips changes with steps (AC-21) ------------
+
+mkdir -p "$TMP/brepo" && cd "$TMP/brepo" || exit 2
+git init -q -b main . 2>/dev/null || { git init -q . && git checkout -q -b main; }
+B=.specclaw
+mkdir -p "$B/changes/201-steps" "$B/changes/202-plain"
+printf 'pm:\n  steps:\n    tick: any\n' > "$B/config.yaml"
+echo '{"phase":"tasks","phases":{"tasks":{"status":"done"}}}' > "$B/changes/201-steps/state.json"
+echo '{"phase":"tasks","phases":{"tasks":{"status":"done"}}}' > "$B/changes/202-plain/state.json"
+pm steps init "$B" 201-steps --profile bounded >/dev/null
+pm steps log "$B" 201-steps H1 2h "gather" --who @ba --date 2026-12-01 >/dev/null
+pm steps log "$B" 201-steps H2 1h "plan" --who @pm --date 2026-12-01 >/dev/null
+nsteps="$(grep -c '^- \[.\] `H' "$B/steps/201-steps.md")"
+pm board "$B" --json > "$TMP/board.json"; r=$?
+got="$(python3 -B - "$TMP/board.json" "$nsteps" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = {r["id"]: r for r in d["unplanned"]}
+a, b = rows["201-steps"], rows["202-plain"]
+h = a["human"]
+ok = (h["done"] >= 1 and h["total"] == int(sys.argv[2]) and len(a["steps"]) == int(sys.argv[2])
+      and a["actualHours"] == 3 and a["steps"][0]["id"] == "H1" and a["steps"][0]["actualHours"] == 2
+      and all(s["status"] in ("todo", "doing", "blocked", "done", "skipped") for s in a["steps"])
+      and any(s["step"] == "planning" and s["status"] == "done" for s in a["steps"])
+      and b["human"] is None and b["steps"] == [] and b["actualHours"] is None)
+print("ok" if ok else json.dumps([a, b]))
+PY
+)"
+check "AC-21 board --json: human counts after sync, steps list, actual 3h; plain change null/[]/null" \
+  '[ "$r" = 0 ] && [ "$got" = ok ]'
+hd="$(python3 -B -c 'import json,sys; h=[r for r in json.load(open(sys.argv[1],encoding="utf-8"))["unplanned"] if r["id"]=="201-steps"][0]["human"]; print("%d/%d" % (h["done"], h["total"]))' "$TMP/board.json")"
+pm board "$B" >/dev/null; r=$?
+check "AC-21 BOARD.md has the Human column with n/m and —" \
+  '[ "$r" = 0 ] && grep -qx "| Id | Kind | Title | Owner | Column | Human | Est | Actual | Billable |" "$B/BOARD.md" \
+   && grep -q "^| 201-steps | change | .* | $hd | — | 3h | — |$" "$B/BOARD.md" \
+   && grep -q "^| 202-plain | change | .* | To do | — | — | — | — |$" "$B/BOARD.md"'
+s1="$(pm ask "$B" 201-steps)"; s2="$(pm ask "$B" 202-plain)"
+check "AC-21 ask prints skip for a change with steps, ask for one without" '[ "$s1" = skip ] && [ "$s2" = ask ]'
 
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

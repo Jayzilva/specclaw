@@ -342,9 +342,9 @@ cp "$BS/BOARD.md" "$TMP/out" 2>/dev/null
 check "AC-11 BOARD.md: section per release then Unplanned, capacity and totals lines, dropped hidden" \
   '[ "$bm" = 0 ] && [ "$bp" = "$BS/BOARD.md" ] && grep -qx "# Board" "$BS/BOARD.md" \
    && [ "$(grep "^## " "$BS/BOARD.md" | tr "\n" "|")" = "## 2.0.0 — target 2026-12-10 — planning|## 1.0.0 — target 2026-12-20 — planning|## Unplanned|## Capacity|" ] \
-   && grep -qx "| Id | Kind | Title | Owner | Column | Est | Actual | Billable |" "$BS/BOARD.md" \
-   && grep -qx "| I-001 | spike | Spike one | @a | To do | 4h | 2h | yes |" "$BS/BOARD.md" \
-   && grep -qx "| 011-tasks | change | Tasked | — | To do | 5h | — | — |" "$BS/BOARD.md" \
+   && grep -qx "| Id | Kind | Title | Owner | Column | Human | Est | Actual | Billable |" "$BS/BOARD.md" \
+   && grep -qx "| I-001 | spike | Spike one | @a | To do | — | 4h | 2h | yes |" "$BS/BOARD.md" \
+   && grep -qx "| 011-tasks | change | Tasked | — | To do | — | 5h | — | — |" "$BS/BOARD.md" \
    && grep -qx "Totals: estimate 4h · actual 2h · billable 2h · non-billable 0h" "$BS/BOARD.md" \
    && grep -qx "Totals: estimate 0h · actual 1h · billable 0h · non-billable 1h" "$BS/BOARD.md" \
    && grep -qx -- "- I-006 Standup: @pm 20%" "$BS/BOARD.md" && ! grep -q "Dropped one" "$BS/BOARD.md"'

@@ -94,7 +94,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 9 — Human steps on the board
 
-- [ ] `T11` — Board and ask integration: `human` done/total, steps in `--json`, change actualHours from steps, `Human` column, board runs sync first, `ask` skips when a steps file exists (AC-21)
+- [x] `T11` — Board and ask integration: `human` done/total, steps in `--json`, change actualHours from steps, `Human` column, board runs sync first, `ask` skips when a steps file exists (AC-21)
   - Files: plugins/specclaw-pm/lib/pm_steps.py, plugins/specclaw-pm/tests/run-steps-tests.sh, plugins/specclaw-pm/bin/specclaw-pm
   - Estimate: small
   - Kind: backend

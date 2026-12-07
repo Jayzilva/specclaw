@@ -691,6 +691,9 @@ def cmd_ask(a):
         if change in [x.strip() for x in links.split(",")]:
             print("skip")
             return 0
+    if os.path.isfile(pm_steps.steps_path(a.dir, change)):
+        print("skip")
+        return 0
     print("ask")
     return 0
 
@@ -1181,6 +1184,9 @@ def board_data(specclaw_dir):
         for i in scope_list(t, "Items"):
             item_rel.setdefault(i, v)
     known = set(r["version"] for r in releases)
+    for name, _ in iter_changes(specclaw_dir):
+        if os.path.isfile(pm_steps.steps_path(specclaw_dir, name)):
+            pm_steps.sync(specclaw_dir, name)
     rows, capacity = [], []
     for name, p in iter_items(specclaw_dir):
         text = read_text(p)
@@ -1208,11 +1214,14 @@ def board_data(specclaw_dir):
                      "estimateHours": parse_hours(est) if est else None,
                      "actualHours": sum_log(text) if has_log else None,
                      "billable": True if bill == "yes" else False if bill == "no" else None,
+                     "human": None, "steps": [],
                      "link": _link(specclaw_dir, os.path.dirname(p))})
     for name, p in iter_changes(specclaw_dir):
+        human, steps, actual = pm_steps.board_info(specclaw_dir, name)
         rows.append({"id": name, "kind": "change", "title": change_title(p), "owner": None,
                      "column": change_column(_read_state(p)), "release": change_rel.get(name),
-                     "estimateHours": _change_estimate(p), "actualHours": None, "billable": None,
+                     "estimateHours": _change_estimate(p), "actualHours": actual, "billable": None,
+                     "human": human, "steps": steps,
                      "link": _link(specclaw_dir, p)})
     order = {c: i for i, c in enumerate(COLUMNS)}
     rows.sort(key=lambda r: (order.get(r["column"], 0), r["id"]))
@@ -1233,13 +1242,15 @@ def _hours_cell(h):
 
 
 def _section(heading, rows):
-    out = [heading, "", "| Id | Kind | Title | Owner | Column | Est | Actual | Billable |",
-           "|---|---|---|---|---|---|---|---|"]
+    out = [heading, "", "| Id | Kind | Title | Owner | Column | Human | Est | Actual | Billable |",
+           "|---|---|---|---|---|---|---|---|---|"]
     est = act = bil = non = 0.0
     for r in rows:
         b = r["billable"]
-        out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        hu = r.get("human")
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             _cell(r["id"]), _cell(r["kind"]), _cell(r["title"]), _cell(r["owner"]), r["column"],
+            "%d/%d" % (hu["done"], hu["total"]) if hu else "—",
             _hours_cell(r["estimateHours"]), _hours_cell(r["actualHours"]),
             "—" if b is None else ("yes" if b else "no")))
         est += r["estimateHours"] or 0

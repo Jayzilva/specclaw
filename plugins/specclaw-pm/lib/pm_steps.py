@@ -303,6 +303,32 @@ def counts(steps):
     return sum(1 for s in live if s["status"] == "done"), len(live)
 
 
+def board_info(specclaw_dir, change):
+    """(human, steps, actual) for a board change row (FR-32).
+
+    human = {"done", "total"} or None without a steps file; steps = list of row dicts ([] without
+    a file); actual = sum of the steps' Actual: hours when at least one step has log lines, else None.
+    """
+    path = steps_path(specclaw_dir, change)
+    if not os.path.isfile(path):
+        return None, [], None
+    lines = read_text(path).split("\n")
+    steps = [s for s in (parse_step(l) for l in lines) if s]
+    done, total = counts(steps)
+    rows, total_h, logged = [], 0.0, False
+    for s in steps:
+        act = parse_hours(s["actual"]) if s["actual"] else None
+        est = None if not s["estimate"] or s["estimate"] == DASH else parse_hours(s["estimate"])
+        rows.append({"id": "H%d" % s["n"], "step": s["name"],
+                     "owner": None if not s["owner"] or s["owner"] == DASH else s["owner"],
+                     "status": s["status"], "estimateHours": est,
+                     "actualHours": act if act is not None else 0.0})
+        total_h += act or 0.0
+        if step_log_hours(lines, s["n"]) is not None:
+            logged = True
+    return {"done": done, "total": total}, rows, (round(total_h, 2) if logged else None)
+
+
 # ---------------------------------------------------------------------------
 # argument checks
 # ---------------------------------------------------------------------------
