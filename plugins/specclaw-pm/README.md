@@ -24,7 +24,30 @@ PM tasks too.
 | `/specclaw-pm:plan [<change>]` | suggest and create the non-dev items a change or project needs |
 | `/specclaw-pm:item` | create, update, log hours, close or drop one item |
 | `/specclaw-pm:release` | plan a release, edit scope, go/no-go, notes |
+| `/specclaw-pm:steps` | track the human steps of one change and log hours on them |
 | `/specclaw-pm:board` | regenerate and show the board |
+
+## Human steps per change
+
+The agent builds; people still gather requirements, review, test, deploy and monitor. Each change can
+have one checklist, `.specclaw/steps/<change>.md`, built from a profile:
+
+```
+- [x] `H1` requirements-gathering · @ba · Estimate: 3h · Actual: 4h
+- [~] `H3` peer-review · @dev-b · Estimate: 1h · Actual: 0.5h · auto: pr
+- [-] `H5` deployment · @devops · Estimate: — · Actual: 0h · skipped: library, nothing to deploy
+```
+
+- Catalogue: requirements-gathering, requirements-engineering, planning, design-review, peer-review,
+  code-review, qa, uat, deployment, configuration, debugging, documentation, monitoring. Other names
+  are allowed.
+- Profiles in `pm.steps.profiles` differ per project; the default is the profile named like the
+  change's size.
+- Planning, code review and peer review tick themselves from `state.json`, forward only.
+- Who may tick: `pm.steps.tick: any | owner | listed` (with `pm.steps.allowed`).
+- **Tracking only.** No step ever blocks a specclaw command.
+- The board shows `Human done/total` per change, and a change's actual hours are its steps' logged
+  hours.
 
 ## Item types and their done check
 
@@ -97,6 +120,7 @@ specclaw-pm release new|add|remove|status|notes .specclaw <version> ...
 specclaw-pm releases-json .specclaw [--import]
 specclaw-pm board .specclaw [--json]
 specclaw-pm ask .specclaw <change>
+specclaw-pm steps init|add|skip|set|start|block|tick|log|show|sync .specclaw <change> ...
 specclaw-pm decline .specclaw <change>
 ```
 
@@ -104,4 +128,5 @@ Exit codes: 0 ok, 1 refused (done check, release gate), 2 usage or validation er
 
 ## Tests
 
-`bash plugins/specclaw-pm/tests/run-pm-tests.sh`, offline, in a temp repo.
+`bash plugins/specclaw-pm/tests/run-pm-tests.sh` and `bash plugins/specclaw-pm/tests/run-steps-tests.sh`,
+offline, in temp repos.

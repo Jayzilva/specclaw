@@ -13,7 +13,11 @@ its own path (`/specclaw:propose`, `/specclaw:plan`); this runs beside it. All w
 1. **Read the scope.** With a change: its `proposal.md` (or lean `change.md`) and `tasks.md`. Without
    one: `.specclaw/context.md` and `specclaw-pm item list .specclaw` plus the `releases/` folder, so
    you do not suggest what already exists.
-2. **Suggest items.** One line each: type, title, why it is needed, estimate, billable default. Types:
+2. **Human steps (with a change).** Run `specclaw-pm steps init .specclaw <change>` (add `--profile P`
+   when the user names one) and `specclaw-pm steps show .specclaw <change>`. Ask once which steps to
+   skip (with a reason), add, or give another owner, and apply the answers with `specclaw-pm steps`.
+   Skip this when `.specclaw/steps/<change>.md` already exists.
+2b. **Suggest items.** One line each: type, title, why it is needed, estimate, billable default. Types:
    `spike` (an open question with a timebox), `kt` (handover in or out), `meeting` (ceremonies, client
    syncs, workshops, demos), `release-plan`, `customer-release`, `support`, `other`. Billable defaults
    come from the `pm:` block in `config.yaml` (KT and meetings ship non-billable); say so, and let the

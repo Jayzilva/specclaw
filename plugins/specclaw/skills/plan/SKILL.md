@@ -13,5 +13,5 @@ description: Use when a proposal is approved and needs its tasks and acceptance 
    - an indented `Files:` line listing paths
    - an optional `Depends:` line
 4. Write no other file. Run `specclaw-set-phase .specclaw <change> tasks done`, then `specclaw-update-status .specclaw`. If `specclaw-gh-sync` is on PATH and `github.sync: true`, run `specclaw-gh-sync update .specclaw <change>`; skip silently otherwise.
-5. If `specclaw-pm` is on PATH and `specclaw-pm ask .specclaw <change>` prints `ask`, ask once: "Plan PM tasks (spikes, KT, meetings, releases) for this change too?" Yes: follow `/specclaw-pm:plan <change>`. No: `specclaw-pm decline .specclaw <change>`. Otherwise say nothing.
+5. If `specclaw-pm` is on PATH and `specclaw-pm ask .specclaw <change>` prints `ask`, ask once: "Plan PM tasks and human steps (requirements, reviews, QA, deploy, monitoring) for this change too?" Yes: follow `/specclaw-pm:plan <change>`. No: `specclaw-pm decline .specclaw <change>`. Otherwise say nothing.
 6. Show the task list and the next step, `/specclaw:build`.

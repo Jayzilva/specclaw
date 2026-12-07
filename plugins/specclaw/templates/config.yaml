@@ -241,6 +241,14 @@ pm:
     meeting: no
   meetings:
     mode: series             # series | occurrence | series+client | capacity
+  steps:                     # human steps per change (.specclaw/steps/<change>.md); tracking only
+    tick: any                # who may tick: any | owner | listed
+    allowed: []              # handles that may tick when tick: listed
+    roles: {}                # default owner per step, e.g. qa: "@qa-lead"
+    profiles:                # default profile = the change's size; add your own
+      spike: [requirements-gathering, code-review]
+      bounded: [requirements-gathering, planning, peer-review, qa, deployment]
+      architectural: [requirements-gathering, requirements-engineering, planning, design-review, peer-review, code-review, qa, uat, deployment, configuration, documentation, monitoring]
 
 # Party mode — an adversarial panel that argues a proposal before it becomes a plan
 # A haiku classifier sizes the panel to the proposal; role-specialised subagents

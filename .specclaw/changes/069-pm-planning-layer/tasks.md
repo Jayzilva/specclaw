@@ -104,7 +104,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 10 — Human steps: skills, docs, config, core wording
 
-- [ ] `T12` — `/specclaw-pm:steps` skill, plan skill runs `steps init`, README section, `pm.steps` block in core config template, widened core plan question (FR-33, FR-34)
+- [x] `T12` — `/specclaw-pm:steps` skill, plan skill runs `steps init`, README section, `pm.steps` block in core config template, widened core plan question (FR-33, FR-34)
   - Files: plugins/specclaw-pm/skills/steps/SKILL.md, plugins/specclaw-pm/skills/plan/SKILL.md, plugins/specclaw-pm/README.md, plugins/specclaw/templates/config.yaml, plugins/specclaw/references/full/plan.md, plugins/specclaw/skills/plan/SKILL.md
   - Estimate: small
   - Kind: docs
