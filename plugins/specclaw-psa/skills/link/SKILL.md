@@ -13,7 +13,8 @@ ORBIT writes back by committing.
 1. Ask for the PSA URL and the project key. Never ask for or store a token in the repo.
 2. Run `specclaw-psa link .specclaw --url <url> --project <KEY>`. It writes the `psa:` block and sets
    `pm.time.store: psa`, so hours go to PSA (role-scoped: a PM sees all entries, a developer only
-   their own) and never into git.
+   their own) and never into git. It also trusts the URL's host for this user in
+   `~/.onegp/psa-hosts`; `time` sends the token only to trusted hosts.
 3. Run `specclaw-pm export .specclaw` to write the first snapshot.
 4. Run `specclaw-psa hook install .specclaw` so every commit that touches `.specclaw/` restages a
    fresh snapshot.

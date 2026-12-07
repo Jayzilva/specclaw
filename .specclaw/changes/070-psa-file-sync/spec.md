@@ -109,7 +109,9 @@ and checks freshness in CI.
 - **NFR-1** python3 stdlib only (`urllib.request` for HTTP). No network in tests: they use a local stub
   server bound to 127.0.0.1.
 - **NFR-2** Byte-identical on refusal (apply, link, time, item/steps log in psa mode).
-- **NFR-3** The snapshot never contains hours worked, rates, cost or tokens.
+- **NFR-3** The snapshot never contains hours worked, rates, actual cost or token counts. Planned
+  values from task plan lines (`estimateHours`, `agentMinutes`, `aiBudgetUsd`) are plan, not actuals,
+  and are allowed.
 - **NFR-4** Names validated before use in paths (reuse the 069 validators).
 - **NFR-5** Windows and POSIX: `\n` writes, `/` in printed paths, the hook script is POSIX sh.
 

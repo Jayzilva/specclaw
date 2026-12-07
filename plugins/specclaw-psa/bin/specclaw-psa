@@ -7,7 +7,8 @@
 #                                   pm.time.store: psa; the rest of the file stays byte-identical
 #   specclaw-psa time <dir> <hours> "<note>" --on <change:H<n> | change:T<n> | I-NNN> [--date D]
 #                                   POST one time entry to {psa.url}/api/psa/time
-#                                   (bearer token from ~/.onegp/psa-token, never printed)
+#                                   (bearer token from ~/.onegp/psa-token, never printed; only to a
+#                                   host listed in ~/.onegp/psa-hosts, which link fills in)
 #   specclaw-psa check <dir>        exit 0 when <dir>/sync/snapshot.json matches `specclaw-pm export`,
 #                                   1 when stale or missing (names the first differing key path)
 #   specclaw-psa hook install|uninstall <dir>
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.dont_write_bytecode = True  # importing the specclaw-pm libs must not leave __pycache__ behind
@@ -34,11 +36,16 @@ PM_BIN = os.path.normpath(os.path.join(HERE, "..", "..", "specclaw-pm", "bin", "
 PM_LIB = os.path.normpath(os.path.join(HERE, "..", "..", "specclaw-pm", "lib"))
 
 TOKEN_REL = (".onegp", "psa-token")
+HOSTS_REL = (".onegp", "psa-hosts")
+LOOPBACK = ("127.0.0.1", "::1", "localhost")
+ERR_MAX = 300
 TIMEOUT = 15
 HOOK_BEGIN = "# >>> specclaw-psa"
 HOOK_END = "# <<< specclaw-psa"
+POSIX_SHEBANG_RE = re.compile(
+    r"^#!\s*(?:(?:/usr)?(?:/local)?/bin/(?:sh|bash|dash|zsh|ksh)"
+    r"|/usr/bin/env\s+(?:sh|bash|dash|zsh|ksh))(?:\s.*)?$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-URL_RE = re.compile(r"^https?://[^\s/\"'?#]+[^\s\"']*$")
 TARGET_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*):([HhTt]\d+(?:\.\d+)?)$")
 ITEM_RE = re.compile(r"^[Ii]-(\d+)$")
 ID_DIR_RE = re.compile(r"^I-(\d+)(?:-|$)")
@@ -136,6 +143,68 @@ def _nl(lines):
 
 
 # ---------------------------------------------------------------------------
+# url and trusted hosts
+# ---------------------------------------------------------------------------
+
+URL_HELP = ("use https://host[:port][/path], or http:// only for 127.0.0.1, ::1 or localhost; "
+            "no user:password@, query, fragment, spaces, quotes or backslashes")
+
+
+def url_origin(url):
+    """The lowercased origin scheme://host[:port] of a valid PSA base URL, or None.
+
+    https only, except http to a loopback host. No userinfo, query or fragment; printable ASCII
+    without quotes, backslashes or whitespace (the value goes into a double-quoted YAML scalar)."""
+    if not url or any(not 0x21 <= ord(c) <= 0x7e for c in url) or any(c in url for c in "\\\"'`<>#?"):
+        return None
+    try:
+        p = urllib.parse.urlsplit(url)
+        port = p.port
+    except ValueError:
+        return None
+    scheme = p.scheme.lower()
+    if scheme not in ("https", "http") or "@" in p.netloc or p.query or p.fragment:
+        return None
+    host = (p.hostname or "").lower()
+    if not host or not re.match(r"^(?:[a-z0-9.-]+|[0-9a-f:.]+)$", host):
+        return None
+    if scheme == "http" and host not in LOOPBACK:
+        return None
+    shown = "[%s]" % host if ":" in host else host
+    netloc = shown if port is None else "%s:%d" % (shown, port)
+    if p.netloc.lower() != netloc:  # e.g. an empty port "host:" or a stray character
+        return None
+    return "%s://%s" % (scheme, netloc)
+
+
+def hosts_path():
+    return os.path.join(home_dir(), *HOSTS_REL)
+
+
+def trusted_hosts():
+    try:
+        text = read_bytes(hosts_path()).decode("utf-8", "replace")
+    except OSError:
+        return set()
+    return {ln.strip().lower() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")}
+
+
+def trust_host(origin):
+    """Add origin to the per-user trusted hosts file (outside the repo); no duplicates."""
+    path = hosts_path()
+    if origin in trusted_hosts():
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        old = read_bytes(path)
+    except OSError:
+        old = b""
+    if old and not old.endswith(b"\n"):
+        old += b"\n"
+    write_atomic(path, old + origin.encode("utf-8") + b"\n")
+
+
+# ---------------------------------------------------------------------------
 # config: psa block and pm.time.store
 # ---------------------------------------------------------------------------
 
@@ -210,8 +279,9 @@ def set_psa_block(lines, url, key):
 def cmd_link(a):
     need_dir(a.dir)
     url, key = a.url.strip(), a.project.strip()
-    if not URL_RE.match(url):
-        raise Usage("bad --url %r (use http:// or https://, no spaces or quotes)" % a.url)
+    origin = url_origin(url)
+    if origin is None:  # the value is not echoed: it may hold a password
+        raise Usage("bad --url (%s)" % URL_HELP)
     if not KEY_RE.match(key):
         raise Usage("bad --project %r (1-32 letters, digits, _ or -)" % a.project)
     path = os.path.join(a.dir, "config.yaml")
@@ -227,6 +297,7 @@ def cmd_link(a):
     new = "".join(lines)
     if new != text:
         write_atomic(path, new.encode("utf-8"))
+    trust_host(origin)
     print("linked %s to One Global Portal PSA project %s (%s); pm.time.store: psa"
           % (slash(a.dir), key, url))
     return 0
@@ -302,6 +373,13 @@ def read_token():
         raise Refused("the PSA token at %s is empty: %s" % (shown, fix))
     if not re.match(r"^[\x21-\x7e]+$", token):  # header-safe; never echo it
         raise Refused("the PSA token at %s is malformed (one line, no spaces): %s" % (shown, fix))
+    if os.name != "nt":
+        try:
+            if os.stat(path).st_mode & 0o044:
+                print("specclaw-psa: warning: %s is readable by other users: run chmod 600 %s"
+                      % (shown, shown), file=sys.stderr)
+        except OSError:
+            pass
     return token
 
 
@@ -318,8 +396,14 @@ def _error_field(body):
     except (ValueError, UnicodeDecodeError, AttributeError):
         return None
     if isinstance(data, dict) and isinstance(data.get("error"), str) and data["error"].strip():
-        return data["error"].strip()
+        return data["error"]
     return None
+
+
+def clean_server_text(s, token):
+    """Server text made safe to print: token masked, non-printables removed, capped."""
+    s = "".join(c for c in s.replace(token, "***") if c.isprintable()).strip()
+    return s[:ERR_MAX - 3] + "..." if len(s) > ERR_MAX else s
 
 
 def post(url, token, payload):
@@ -366,9 +450,13 @@ def cmd_time(a):
     psa = read_psa(a.dir)
     if not psa or not psa["url"] or not psa["project_key"]:
         raise Refused(NOT_LINKED)
-    if not URL_RE.match(psa["url"]) or not KEY_RE.match(psa["project_key"]):
-        raise Refused("the psa: block in %s is not valid: run specclaw-psa link again"
-                      % slash(os.path.join(a.dir, "config.yaml")))
+    origin = url_origin(psa["url"])
+    if origin is None or not KEY_RE.match(psa["project_key"]):
+        raise Refused("the psa: block in %s is not valid (%s): run specclaw-psa link again"
+                      % (slash(os.path.join(a.dir, "config.yaml")), URL_HELP))
+    if origin not in trusted_hosts():  # the config is committed; the trust list is the user's own
+        raise Refused("psa.url %s is not trusted on this machine: run specclaw-psa link .specclaw "
+                      "--url <url> --project <KEY> to trust it" % origin)
     if not target_exists(a.dir, kind, change, tid, pm_steps, pm_tasks):
         raise Usage("no %s %s in %s" % (kind, shown, slash(a.dir)))
     token = read_token()
@@ -386,7 +474,9 @@ def cmd_time(a):
     err = _error_field(body)
     msg = "One Global Portal PSA refused the entry: HTTP %d" % status
     if err:
-        msg += ": " + err
+        err = clean_server_text(err, token)
+        if err:
+            msg += ": " + err
     raise Refused(msg.replace(token, "***"))
 
 
@@ -443,12 +533,13 @@ def cmd_check(a):
     fix = "run specclaw-pm export %s and commit it" % slash(a.dir)
     if not os.path.isfile(snap):
         raise Refused("%s is missing: %s" % (slash(snap), fix))
-    have = read_bytes(snap)
-    if have == r.stdout:
+    have = read_bytes(snap).replace(b"\r\n", b"\n")  # a core.autocrlf checkout is still current
+    want = r.stdout.replace(b"\r\n", b"\n")
+    if have == want:
         print("snapshot is current: %s" % slash(snap))
         return 0
     try:
-        where = first_diff(json.loads(r.stdout.decode("utf-8")), json.loads(have.decode("utf-8")))
+        where = first_diff(json.loads(want.decode("utf-8")), json.loads(have.decode("utf-8")))
     except (ValueError, UnicodeDecodeError):
         raise Refused("%s is stale (not valid JSON): %s" % (slash(snap), fix))
     where = where or "(formatting)"
@@ -486,28 +577,52 @@ def sh_quote(s):
 
 def hook_block(rel):
     snap = "sync/snapshot.json" if rel == "." else rel + "/sync/snapshot.json"
-    fallback = "python3 %s" % sh_quote(slash(PM_BIN))
+    warn = ("specclaw-psa: specclaw-pm not found; snapshot not refreshed "
+            "(CI specclaw-psa check will catch a stale snapshot)")
     return "\n".join([
         HOOK_BEGIN,
         "# Restages a fresh PSA snapshot when files under %s are staged. Managed by" % rel,
         "# `specclaw-psa hook install|uninstall`; edits inside this block are overwritten.",
+        "# Uses specclaw-pm on PATH, else the path below (written at install) with python3 or python.",
+        "# If neither can run it warns and lets the commit go on; a failing export blocks the commit.",
         "specclaw_psa_dir=%s" % sh_quote(rel),
         "specclaw_psa_snap=%s" % sh_quote(snap),
-        'if git diff --cached --name-only -- "$specclaw_psa_dir" | grep -qvxF "$specclaw_psa_snap"; then',
+        "specclaw_psa_bin=%s" % sh_quote(slash(PM_BIN)),
+        'if git -c core.quotePath=false diff --cached --name-only -- "$specclaw_psa_dir" \\',
+        '    | grep -qvxF "$specclaw_psa_snap"; then',
+        '  specclaw_psa_run=""',
         "  if command -v specclaw-pm >/dev/null 2>&1; then",
-        '    specclaw-pm export "$specclaw_psa_dir" >/dev/null',
+        "    specclaw_psa_run=specclaw-pm",
+        '  elif [ -f "$specclaw_psa_bin" ]; then',
+        "    for specclaw_psa_py in python3 python; do",
+        "      if \"$specclaw_psa_py\" -c 'import sys' >/dev/null 2>&1; then",
+        '        specclaw_psa_run="$specclaw_psa_py"; break',
+        "      fi",
+        "    done",
+        "  fi",
+        '  if [ -z "$specclaw_psa_run" ]; then',
+        "    echo %s >&2" % sh_quote(warn),
         "  else",
-        '    %s export "$specclaw_psa_dir" >/dev/null' % fallback,
-        "  fi || { echo \"specclaw-psa: specclaw-pm export failed; commit blocked\" >&2; exit 1; }",
-        '  git add -- "$specclaw_psa_snap" || exit 1',
+        '    if [ "$specclaw_psa_run" = specclaw-pm ]; then',
+        '      specclaw-pm export "$specclaw_psa_dir" >/dev/null',
+        "    else",
+        '      "$specclaw_psa_run" "$specclaw_psa_bin" export "$specclaw_psa_dir" >/dev/null',
+        "    fi || { echo \"specclaw-psa: specclaw-pm export failed; commit blocked\" >&2; exit 1; }",
+        '    git add -- "$specclaw_psa_snap" || exit 1',
+        "  fi",
         "fi",
         HOOK_END,
     ]) + "\n"
 
 
-def strip_block(text):
-    """(text without the block, start index or None)."""
+def strip_block(text, shown):
+    """(lines without the block, start index or None). Refused, with no write, when the markers do
+    not form exactly one begin..end pair: stripping would delete the user's own hook lines."""
     lines = _lines(text)
+    marks = [ln.rstrip("\r\n") for ln in lines if ln.rstrip("\r\n") in (HOOK_BEGIN, HOOK_END)]
+    if marks and marks != [HOOK_BEGIN, HOOK_END]:
+        raise Refused("%s has unmatched or repeated specclaw-psa markers (%s ... %s): fix the block "
+                      "by hand, then run the command again" % (shown, HOOK_BEGIN, HOOK_END))
     out, start, inside = [], None, False
     for line in lines:
         s = line.rstrip("\r\n")
@@ -527,10 +642,15 @@ def cmd_hook(a):
     path, rel = hook_paths(a.dir)
     exists = os.path.isfile(path)
     text = read_bytes(path).decode("utf-8") if exists else ""
-    lines, start = strip_block(text)
     shown = slash(path)
+    lines, start = strip_block(text, shown)
     if a.action == "install":
         block = _lines(hook_block(rel))
+        first = text.splitlines()[0] if text.strip() else ""
+        if text.strip() and not POSIX_SHEBANG_RE.match(first.strip()):
+            raise Refused("%s is not a POSIX shell script (first line %r): the block is shell, so add "
+                          "it by hand where your hook runs commands:\n%s"
+                          % (shown, first[:80], "".join(block).rstrip("\n")))
         if start is not None:
             lines[start:start] = block
         else:

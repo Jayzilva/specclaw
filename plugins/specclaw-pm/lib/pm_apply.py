@@ -8,8 +8,9 @@ CLI.
 
 Flow: validate the whole document and every op's shape -> copy <dir> to a staging dir -> run each op's
 handler there -> regenerate the snapshot in staging when <dir>/sync/ exists -> compare bytes ->
-dry run: print a unified diff; otherwise copy each changed file back atomically. Any failure leaves
-<dir> byte-identical (the staging dir is discarded).
+dry run: print a unified diff; otherwise check every changed real file still holds its staging-time
+bytes, then copy the changed files back as one unit (rolled back on any error). Any failure leaves
+<dir> byte-identical (the staging dir is discarded). ok and changed: lines print only on success.
 """
 import argparse
 import contextlib
@@ -32,7 +33,7 @@ class Refused(Exception):
     """A check refused the op: exit 1. The bin rebinds this to its own Refused."""
 
 
-HANDLE_RE = re.compile(r"^@[A-Za-z0-9._-]+$")
+HANDLE_RE = re.compile(r"^@[A-Za-z0-9._-]+\Z")  # used with fullmatch; $ would accept "@dev\n"
 EXCLUDE_DIRS = ("worktrees", ".lock", "review-memory")
 ITEM_STATUSES = ("todo", "doing", "blocked")
 TASK_STATUSES = ("todo", "in_progress", "done")
@@ -50,7 +51,7 @@ def _str(v, field):
 
 def _change(v, field):
     v = _str(v, field)
-    if not pm_steps.CHANGE_RE.match(v) or v == "archive":
+    if not pm_steps.CHANGE_RE.fullmatch(v) or v == "archive":
         raise Usage("bad change name %r (use [A-Za-z0-9][A-Za-z0-9._-]*)" % v)
     return v
 
@@ -225,7 +226,7 @@ def validate_doc(doc):
     if unknown:
         raise Usage("unknown top-level field(s): %s" % ", ".join(unknown))
     who = doc.get("on_behalf_of")
-    if not isinstance(who, str) or not HANDLE_RE.match(who):
+    if not isinstance(who, str) or not HANDLE_RE.fullmatch(who):
         raise Usage("on_behalf_of must be a handle like @dev-a, got %r" % (who,))
     req = doc.get("request")
     if not isinstance(req, str) or not req.strip():
@@ -240,16 +241,33 @@ def validate_doc(doc):
 # staging tree: copy, walk, compare, copy back
 # ---------------------------------------------------------------------------
 
-def _ignore(path, names):
-    return [n for n in names
-            if n.endswith(".jsonl") or (n in EXCLUDE_DIRS and os.path.isdir(os.path.join(path, n)))]
+def _same(a, b):
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _ignorer(root):
+    """The one exclusion rule, used by both the staging copy and the compare walk.
+
+    `worktrees/`, `.lock/` and `review-memory/` are skipped only at the top level of `.specclaw/`
+    (so a change folder that happens to be named `worktrees` is still staged and compared).
+    `*.jsonl` is skipped at any depth: those are append-only logs (timeline.jsonl and the like), and
+    no command handler apply runs (pm_steps, pm_tasks, pm_export, the bin's item/release/steps
+    commands) reads or writes a .jsonl file, so the staged tree is the same for every handler.
+    """
+    def ignore(path, names):
+        top = _same(path, root)
+        return [n for n in names
+                if n.endswith(".jsonl")
+                or (top and n in EXCLUDE_DIRS and os.path.isdir(os.path.join(path, n)))]
+    return ignore
 
 
 def _walk(root):
     """{relative path (os.sep): absolute path} of every included file under root."""
     out = {}
+    ignore = _ignorer(root)
     for base, dirs, files in os.walk(root):
-        skip = set(_ignore(base, dirs + files))
+        skip = set(ignore(base, dirs + files))
         dirs[:] = sorted(x for x in dirs if x not in skip)
         for f in files:
             if f not in skip:
@@ -263,14 +281,15 @@ def _read_bytes(path):
         return f.read()
 
 
-def _copy_back(src, dst):
-    d = os.path.dirname(dst)
-    os.makedirs(d, exist_ok=True)
+def _read_or_none(path):
     try:
-        mode = os.stat(dst).st_mode & 0o7777
-    except OSError:
-        mode = (os.stat(src).st_mode & 0o7777) | 0o644
-    data = _read_bytes(src)
+        return _read_bytes(path)
+    except FileNotFoundError:
+        return None
+
+
+def _write_atomic(dst, data, mode):
+    d = os.path.dirname(dst)
     fd, tmp = tempfile.mkstemp(prefix=".specclaw-pm-", dir=d)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -280,6 +299,72 @@ def _copy_back(src, dst):
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
+        raise
+
+
+def _makedirs(d, created):
+    """os.makedirs that records, outermost first, each directory it had to create."""
+    missing = []
+    while not os.path.isdir(d):
+        missing.append(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    for m in reversed(missing):
+        os.mkdir(m)
+        created.append(m)
+
+
+class _Stale(Exception):
+    """A real file changed between the staging copy and the copy-back."""
+
+
+def _copy_back_all(items, base, real, shown):
+    """Write every changed file into the real tree, all or nothing.
+
+    `items` is [(rel, staged path)], `base` maps rel -> bytes at staging time (absent = None).
+    Before each replace the real file must still hold its staging-time bytes, else _Stale. On any
+    error every file already written is restored (old bytes and mode, or removed when it was new),
+    directories created here are removed again, and the error is re-raised.
+
+    Test hook: SPECCLAW_PM_APPLY_FAIL_AFTER=<n> raises OSError after n files are written, so the
+    rollback can be tested deterministically. It is read only here and has no other effect.
+    """
+    fail_after = os.environ.get("SPECCLAW_PM_APPLY_FAIL_AFTER")
+    fail_after = int(fail_after) if fail_after and fail_after.isdigit() else None
+    done, created = [], []  # done: (dst, old bytes or None, old mode or None)
+    try:
+        for n, (rel, src) in enumerate(items):
+            if fail_after is not None and n >= fail_after:
+                raise OSError("test hook SPECCLAW_PM_APPLY_FAIL_AFTER=%d" % fail_after)
+            dst = os.path.join(real, rel)
+            old = _read_or_none(dst)
+            if old != base.get(rel):
+                raise _Stale("%s changed during apply; retry" % shown[rel])
+            old_mode = os.stat(dst).st_mode & 0o7777 if old is not None else None
+            _makedirs(os.path.dirname(dst), created)
+            mode = old_mode if old_mode is not None else (os.stat(src).st_mode & 0o7777) | 0o644
+            done.append((dst, old, old_mode))  # recorded first: a half-done replace is rolled back too
+            _write_atomic(dst, _read_bytes(src), mode)
+    except BaseException:
+        failed = []
+        for dst, old, old_mode in reversed(done):
+            try:
+                if old is None:
+                    if os.path.exists(dst):
+                        os.unlink(dst)
+                else:
+                    _write_atomic(dst, old, old_mode)
+            except OSError:
+                failed.append(dst)
+        for d in reversed(created):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+        if failed:
+            print("apply: rollback could not restore: %s" % ", ".join(failed), file=sys.stderr)
         raise
 
 
@@ -323,7 +408,8 @@ def apply(specclaw_dir, ops_doc, handlers, dry_run=False, out=None):
     tmp = tempfile.mkdtemp(prefix="specclaw-apply-")
     try:
         stage = os.path.join(tmp, ".specclaw")
-        shutil.copytree(real, stage, ignore=_ignore)
+        shutil.copytree(real, stage, ignore=_ignorer(real))
+        base = {rel: _read_bytes(p) for rel, p in _walk(stage).items()}  # the bytes apply works from
         refs = []
         for i, op in enumerate(ops):
             runner = OPS[op["op"]][2]
@@ -344,8 +430,8 @@ def apply(specclaw_dir, ops_doc, handlers, dry_run=False, out=None):
         if os.path.isdir(os.path.join(stage, "sync")) and handlers.get("export"):
             handlers["export"](stage)  # FR-8: the snapshot lands in the same commit
 
-        before, after = _walk(real), _walk(stage)
-        gone = sorted(set(before) - set(after))
+        after = _walk(stage)
+        gone = sorted(set(base) - set(after))
         if gone:
             print("apply: refusing, a file disappeared in staging: %s" % gone[0].replace(os.sep, "/"),
                   file=sys.stderr)
@@ -353,20 +439,39 @@ def apply(specclaw_dir, ops_doc, handlers, dry_run=False, out=None):
         changed = []
         for rel in sorted(after, key=lambda r: r.replace(os.sep, "/")):
             new = _read_bytes(after[rel])
-            old = _read_bytes(before[rel]) if rel in before else None
+            old = base.get(rel)
             if new != old:
                 changed.append((rel, old, new))
 
-        for i, op in enumerate(ops):
-            out.write("ok %d %s %s\n" % (i, op["op"], refs[i]))
         shown = {rel: os.path.relpath(os.path.join(real, rel), root).replace(os.sep, "/")
                  for rel, _o, _n in changed}
+        ok_lines = ["ok %d %s %s\n" % (i, op["op"], refs[i]) for i, op in enumerate(ops)]
         if dry_run:
+            out.write("".join(ok_lines))
             for rel, old, new in changed:
                 out.write(_diff(rel, shown[rel], old, new))
             return 0
+        # Test hook: SPECCLAW_PM_APPLY_TEST_EDIT=<path under <dir>> appends a line to that real file
+        # here, standing in for a concurrent edit (git pull, an editor) so the stale check is testable.
+        touch = os.environ.get("SPECCLAW_PM_APPLY_TEST_EDIT")
+        if touch:
+            with open(os.path.join(real, touch), "ab") as f:
+                f.write(b"concurrent edit\n")
+        # Nothing is written unless every changed file still holds the bytes staging started from.
         for rel, _old, _new in changed:
-            _copy_back(after[rel], os.path.join(real, rel))
+            if _read_or_none(os.path.join(real, rel)) != base.get(rel):
+                print("apply: %s changed during apply; retry" % shown[rel], file=sys.stderr)
+                return 1
+        try:
+            _copy_back_all([(rel, after[rel]) for rel, _o, _n in changed], base, real, shown)
+        except _Stale as e:
+            print("apply: %s (nothing written)" % e, file=sys.stderr)
+            return 1
+        except OSError as e:
+            print("apply: copy-back failed, nothing written: %s" % _scrub(str(e), stage, specclaw_dir),
+                  file=sys.stderr)
+            return 1
+        out.write("".join(ok_lines))  # only now are the ok lines true
         for rel, _old, _new in changed:
             out.write("changed: %s\n" % shown[rel])
         return 0

@@ -33,14 +33,45 @@ Exit codes: 0 ok, 1 refused or failed (the message says how to fix it), 2 usage 
 `time` takes hours with a unit, like specclaw-pm (`4h`, `1.5 h`, `45m`; a bare `4` is a usage
 error), a one-line note, and a target that exists in the local files: `<change>:H<n>` (a human step),
 `<change>:T<n>` (a dev task) or `I-NNN` (an item). On success it prints `logged 4h on <target>`.
-Redirects are not followed, so the token is never sent to another host.
+Redirects are not followed, and `time` only sends the token to a host you trusted on this machine
+(see Setup), so a cloned repo cannot redirect your token by editing `psa.url`. Server error text is
+printed with control characters removed and cut at 300 characters.
 
 ## Setup
 
 1. `/specclaw-psa:link`, or run `link`, then `specclaw-pm export .specclaw` and `hook install`.
 2. Put your personal token, issued in One Global Portal, in `~/.onegp/psa-token`. It is never stored
-   in the repo and never printed.
+   in the repo and never printed. On Linux and macOS, `chmod 600` it; `time` warns when other users
+   can read it.
 3. Add `specclaw-psa check .specclaw` to CI.
+
+Trusted hosts and the https rule:
+
+- `psa.url` must be `https://`. `http://` is accepted only for a loopback host (`127.0.0.1`, `::1`,
+  `localhost`). A URL with `user:password@`, a query, a fragment, spaces, quotes or backslashes is
+  refused.
+- `config.yaml` is committed, so anyone with push access could change `psa.url`. Trust is therefore
+  kept per user, outside the repo: `link` adds the URL's origin (`scheme://host[:port]`, lowercased)
+  to `~/.onegp/psa-hosts`, one per line. `time` refuses, and sends nothing, when the configured
+  origin is not listed there. To trust a URL after a pull, run
+  `specclaw-psa link .specclaw --url <url> --project <KEY>` yourself.
+
+The pre-commit hook:
+
+- It runs `specclaw-pm` from PATH. If that is not found, it runs the specclaw-pm path recorded at
+  install time with the first of `python3` and `python` that works.
+- If neither can run (for example after a plugin upgrade moved the path), it prints a warning and
+  lets the commit go on. CI `specclaw-psa check` catches the stale snapshot. Run `hook install`
+  again to record the new path.
+- An export that runs and fails blocks the commit.
+- `hook install` refuses, and changes nothing, when the existing hook is not a POSIX shell script
+  (`sh`, `bash`, `dash`, `zsh` or `ksh`). It prints the block so you can add it by hand. It also
+  refuses when the hook's `# >>> specclaw-psa` and `# <<< specclaw-psa` markers do not form one pair.
+- The block is appended to the end of an existing hook. If your hook ends with `exit` or `exec`,
+  move the block above that line.
+- The export reads the working tree, not the index. If you stage only part of your `.specclaw/`
+  edits, the committed snapshot can include the unstaged ones. `check` in CI catches the mismatch.
+- `check` ignores CRLF line endings, so a Windows checkout with `core.autocrlf` still passes.
 
 ```yaml
 pm:

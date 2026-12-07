@@ -218,7 +218,7 @@ def set_marker(text, ref, marker, lean=False):
     raise KeyError("no task %s" % ref)
 
 
-DONE_BY_RE = re.compile(r"^\s+- Done-By:")
+DONE_BY_RE = re.compile(r"^\s+- Done-By:")  # a prefix match: a CRLF line (trailing \r) matches too
 
 
 def set_status(text, ref, status, done_by=None, lean=False):
@@ -226,10 +226,14 @@ def set_status(text, ref, status, done_by=None, lean=False):
 
     `done` with `done_by` puts `  - Done-By: <handle> via ORBIT (unverified)` directly under the task
     line, replacing an earlier Done-By line in the task's block; any other status removes it.
-    Raises KeyError for an unknown ref, ValueError for a bad status.
+    The inserted line takes the task line's ending (CRLF files stay CRLF). Raises KeyError for an
+    unknown ref, ValueError for a bad status or a done_by holding whitespace or a control character
+    (defence in depth: callers validate the handle, but a newline here would break the line grammar).
     """
     if status not in MARKER_OF:
         raise ValueError("bad status %r" % status)
+    if done_by is not None and (not done_by or any(c.isspace() or not c.isprintable() for c in done_by)):
+        raise ValueError("bad done_by %r" % (done_by,))
     lines, found = task_lines(text, lean)
     for k, (i, m) in enumerate(found):
         if m.group(2) != ref:
@@ -241,7 +245,8 @@ def set_status(text, ref, status, done_by=None, lean=False):
             j += 1
         block = [ln for ln in lines[i + 1:j] if not DONE_BY_RE.match(ln)]
         if status == "done" and done_by:
-            block.insert(0, "  - Done-By: %s via ORBIT (unverified)" % done_by)
+            eol = "\r" if lines[i].endswith("\r") else ""  # lines split on \n keep \r: CRLF stays CRLF
+            block.insert(0, "  - Done-By: %s via ORBIT (unverified)%s" % (done_by, eol))
         head = lines[i][:3] + MARKER_OF[status] + lines[i][4:]
         return "\n".join(lines[:i] + [head] + block + lines[j:]), old
     raise KeyError("no task %s" % ref)

@@ -117,6 +117,11 @@ role-scoped time API are built in One Global Portal, in separate changes.
    changes the status of planned tasks (dev `T<n>` tasks, items, steps), logs time (to PSA, not git)
    and creates new non-dev tasks (items, steps). It never creates changes and never adds `T<n>` tasks.
 
+Size waiver: one connected feature (export, apply, time store switch and the specclaw-psa plugin) that
+defines the cross-repo contract One Global Portal builds against (snapshot schema, ops, time API,
+trailers); splitting it would ship a contract in halves. About 1,830 production lines on top of 069.
+Approved by the operator on 2026-12-07.
+
 ## Open Questions
 
 - None blocking.

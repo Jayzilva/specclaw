@@ -208,7 +208,7 @@ check "AC-7 done again replaces the Done-By line (one line, new handle)" \
   '[ "$(grep -c "Done-By" "$C2/tasks.md")" = 1 ] && grep -q "Done-By: @dev-b via ORBIT" "$C2/tasks.md"'
 
 if [ -n "$N0" ]; then
-  check "AC-7 core specclaw-parse-tasks --count: total unchanged (3), done 0 to 1"     'set -- $N0; t0=$2; d0=$1; set -- $(count); [ "$2" = "$t0" ] && [ "$t0" = 3 ] && [ "$1" = $((d0 + 1)) ]'
+  check "AC-7 core specclaw-parse-tasks --count: total unchanged (3), done 0 to 1"     '( set -- $N0; t0=$2; d0=$1; set -- $(count); [ "$2" = "$t0" ] && [ "$t0" = 3 ] && [ "$1" = $((d0 + 1)) ] )'
 else
   echo "SKIP: specclaw-parse-tasks not runnable here; marker checks still ran"
 fi
@@ -252,6 +252,83 @@ pm steps log "$SC" 101-contract-link "$H" 1h "config" --who @dev-a >>"$TMP/out" 
 check "AC-8 store psa: item log and steps log exit 1 pointing to specclaw-psa time; byte-identical" \
   '[ "$r1" = 1 ] && [ "$r2" = 1 ] && [ "$(grep -c "time is kept in PSA for this project: use specclaw-psa time" "$TMP/err")" = 2 ] && [ "$(sums)" = "$S2" ]'
 cp "$TMP/config.bak" "$SC/config.yaml"
+
+# --- review fixes (070 code review) ---------------------------------------------------------------
+# 1. A trailing newline never passes a validator ($ matched before it; now fullmatch / \Z).
+S3="$(sums)"
+ops '{"on_behalf_of": "@dev\n", "request": "orb-r1", "ops": [
+  {"op": "task.status", "change": "102-picker", "ref": "T1", "status": "done"}]}'
+apply_; r1=$?
+ops '{"on_behalf_of": "@dev-a", "request": "orb-r1", "ops": [
+  {"op": "step.add", "change": "101-contract-link\n", "step": "qa"}]}'
+apply_; r2=$?
+ops '{"on_behalf_of": "@dev-a", "request": "orb-r1", "ops": [
+  {"op": "release.add", "version": "1.2.0\n", "name": "101-contract-link"}]}'
+apply_; r3=$?
+python3 - "$HERE/../lib" <<'PY' >"$TMP/out" 2>&1; r4=$?
+import sys
+sys.path.insert(0, sys.argv[1])
+import pm_tasks
+for bad in ("@dev\n", "@a b", "@x\ty", "@a\x1b[31m", ""):
+    try:
+        pm_tasks.set_status("- [ ] `T1` one\n", "T1", "done", done_by=bad)
+    except ValueError:
+        continue
+    sys.exit("accepted %r" % bad)
+PY
+check "review-1 on_behalf_of \"@dev\\n\", change \"101-x\\n\", version \"1.2.0\\n\" each exit 2; set_status refuses whitespace/control in done_by; byte-identical" \
+  '[ "$r1$r2$r3" = 222 ] && [ "$r4" = 0 ] && grep -q "^op 0 release.add: bad version" "$TMP/err" && [ "$(sums)" = "$S3" ]'
+
+# 2. Copy-back is one unit: a failure part-way restores every file already written.
+NEXT2="$(pm next "$SC")"
+ROLL='{"on_behalf_of": "@dev-a", "request": "orb-r2", "ops": [
+  {"op": "item.new", "type": "other", "title": "Rollback probe"},
+  {"op": "release.add", "version": "1.2.0", "name": "101-contract-link"},
+  {"op": "task.status", "change": "102-picker", "ref": "T3", "status": "todo"}]}'
+D0="$(cd "$TMP/repo" && find .specclaw -type d | LC_ALL=C sort)"
+ops "$ROLL"; SPECCLAW_PM_APPLY_FAIL_AFTER=3 apply_; r1=$?
+D1="$(cd "$TMP/repo" && find .specclaw -type d | LC_ALL=C sort)"
+SPECCLAW_PM_APPLY_FAIL_AFTER=0 apply_; r2=$?
+check "review-2 copy-back failing after 3 files (and after 0) exits 1, prints no ok/changed lines, tree and dirs byte-identical" \
+  '[ "$r1$r2" = 11 ] && grep -q "^apply: copy-back failed, nothing written" "$TMP/err" && [ ! -s "$TMP/out" ] \
+   && [ "$(sums)" = "$S3" ] && [ "$D1" = "$D0" ] && [ ! -e "$SC/items/$NEXT2-other-rollback-probe" ]'
+
+# 3. A real file edited between staging and copy-back aborts the whole batch, nothing written.
+cp "$SC/changes/102-picker/tasks.md" "$TMP/tasks.bak"
+SPECCLAW_PM_APPLY_TEST_EDIT=changes/102-picker/tasks.md apply_; r=$?
+LAST="$(tail -n 1 "$SC/changes/102-picker/tasks.md")"
+cp "$TMP/tasks.bak" "$SC/changes/102-picker/tasks.md"
+check "review-3 a file changed during apply exits 1 naming it; no other file written; no ok lines" \
+  '[ "$r" = 1 ] && grep -q "^apply: .specclaw/changes/102-picker/tasks.md changed during apply; retry" "$TMP/err" \
+   && [ "$LAST" = "concurrent edit" ] && [ ! -s "$TMP/out" ] && [ "$(sums)" = "$S3" ]'
+
+# 4. worktrees/.lock/review-memory are excluded only at the top of .specclaw/.
+mkdir -p "$SC/changes/worktrees" "$SC/worktrees/wt1"
+printf -- '- [ ] `T1` one\n' > "$SC/changes/worktrees/tasks.md"
+printf 'scratch\n' > "$SC/worktrees/wt1/notes.md"
+ops '{"on_behalf_of": "@dev-a", "request": "orb-r4", "ops": [
+  {"op": "task.status", "change": "worktrees", "ref": "T1", "status": "done"}]}'
+apply_; r=$?
+check "review-4 a change folder named worktrees is staged and copied back; top-level worktrees/ stays excluded" \
+  '[ "$r" = 0 ] && grep -q "^changed: .specclaw/changes/worktrees/tasks.md$" "$TMP/out" && grep -q "^- \[x\] \`T1\`" "$SC/changes/worktrees/tasks.md" \
+   && ! grep -q "^changed: .specclaw/worktrees/" "$TMP/out" && [ "$(cat "$SC/worktrees/wt1/notes.md")" = scratch ]'
+
+# 5. CRLF tasks.md stays CRLF after done (Done-By inserted) and after todo (Done-By removed).
+mkdir -p "$SC/changes/103-crlf"
+printf -- '# Tasks\r\n\r\n- [ ] `T1` one\r\n  - Files: a.ts\r\n- [ ] `T2` two\r\n' > "$SC/changes/103-crlf/tasks.md"
+allcrlf() { [ "$(grep -c '' "$1")" = "$(grep -c $'\r$' "$1")" ]; }
+ops '{"on_behalf_of": "@dev-a", "request": "orb-r5", "ops": [
+  {"op": "task.status", "change": "103-crlf", "ref": "T1", "status": "done"}]}'
+apply_; r1=$?
+allcrlf "$SC/changes/103-crlf/tasks.md"; c1=$?
+[ "$(sed -n '4p' "$SC/changes/103-crlf/tasks.md" | tr -d '\r')" = "  - Done-By: @dev-a via ORBIT (unverified)" ]; d1=$?  # allcrlf checks its \r
+ops '{"on_behalf_of": "@dev-a", "request": "orb-r5", "ops": [
+  {"op": "task.status", "change": "103-crlf", "ref": "T1", "status": "todo"}]}'
+apply_; r2=$?
+allcrlf "$SC/changes/103-crlf/tasks.md"; c2=$?
+check "review-5 CRLF tasks.md: no mixed line endings after done and after todo; Done-By added then removed" \
+  '[ "$r1$c1$d1$r2$c2" = 00000 ] && ! grep -q "Done-By" "$SC/changes/103-crlf/tasks.md" \
+   && [ "$(grep -c "" "$SC/changes/103-crlf/tasks.md")" = 5 ]'
 
 rm -f "$TMP/out" "$TMP/err"
 echo "PASS $PASS / FAIL $FAIL"

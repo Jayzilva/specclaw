@@ -108,9 +108,9 @@ BUILTIN_PROFILES = {
 }
 DEFAULT_PROFILE = "architectural"
 
-STEP_NAME_RE = re.compile(r"^[a-z0-9-]+$")
-HANDLE_RE = re.compile(r"^@[A-Za-z0-9._-]+$")
-CHANGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+STEP_NAME_RE = re.compile(r"^[a-z0-9-]+\Z")  # \Z: $ would also accept a trailing newline
+HANDLE_RE = re.compile(r"^@[A-Za-z0-9._-]+\Z")
+CHANGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +319,7 @@ def iter_steps(specclaw_dir, change):
 
 
 def find_step(steps, ref):
-    m = re.match(r"^[Hh](\d+)$", ref or "")
+    m = re.match(r"^[Hh](\d+)\Z", ref or "")
     if not m:
         _usage("bad step id %r (use H<n>)" % ref)
     n = int(m.group(1))
@@ -595,7 +595,7 @@ def cmd_log(a):
     else:
         day = (a.date or "").strip()
         try:
-            if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+            if not re.match(r"^\d{4}-\d{2}-\d{2}\Z", day):
                 raise ValueError(day)
             datetime.date.fromisoformat(day)
         except ValueError:

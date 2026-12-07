@@ -213,7 +213,7 @@ def hours_arg(s):
 
 
 def date_arg(s):
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s or ""):
+    if not re.match(r"^\d{4}-\d{2}-\d{2}\Z", s or ""):
         raise Usage("bad date %r (use YYYY-MM-DD)" % s)
     try:
         datetime.date.fromisoformat(s)
@@ -223,7 +223,7 @@ def date_arg(s):
 
 
 def capacity_arg(s):
-    m = re.match(r"^(\d{1,3})%$", s or "")
+    m = re.match(r"^(\d{1,3})%\Z", s or "")
     if not m or not (0 < int(m.group(1)) <= 100):
         raise Usage("bad capacity %r (use a percent like 10%%)" % s)
     return s
@@ -314,7 +314,7 @@ def find_item(specclaw_dir, ref):
     names = sorted(os.listdir(d)) if os.path.isdir(d) else []
     if ref in names and os.path.isfile(os.path.join(d, ref, "item.md")):
         return os.path.join(d, ref, "item.md")
-    m = re.match(r"^I-(\d+)$", ref, re.I)
+    m = re.match(r"^I-(\d+)\Z", ref, re.I)
     if m:
         want = int(m.group(1))
         for name in names:
@@ -739,7 +739,7 @@ def cmd_next(a):
 # releases: release.md per version, scope edit, go/no-go gate, notes, releases.json
 # ---------------------------------------------------------------------------
 
-VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # \Z: $ would accept a trailing newline
 RELEASE_STATUSES = ("planning", "frozen", "released")
 REL_LABELS = ["Target", "Status", "Billing milestone"]
 
@@ -1096,7 +1096,7 @@ def _import_releases_json(specclaw_dir):
             bad.append("#%d %r: missing or invalid version" % (n + 1, r))
             continue
         target = r.get("target") or ""
-        if target and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(target)):
+        if target and not re.match(r"^\d{4}-\d{2}-\d{2}\Z", str(target)):
             bad.append("#%d %s: invalid target %r (YYYY-MM-DD)" % (n + 1, r["version"], target))
     if bad:  # all or nothing: never drop hand-written entries
         raise Usage("%s: nothing imported; fix these entries: %s"
