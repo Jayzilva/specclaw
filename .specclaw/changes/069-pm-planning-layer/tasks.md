@@ -34,7 +34,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 3 — Releases
 
-- [ ] `T3` — Releases: release new/add/remove/status/notes, releases-json (superset of PSA shape, --import guard), release template, tests (AC-8..AC-10)
+- [x] `T3` — Releases: release new/add/remove/status/notes, releases-json (superset of PSA shape, --import guard), release template, tests (AC-8..AC-10)
   - Files: plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/templates/release.md, plugins/specclaw-pm/tests/run-pm-tests.sh
   - Estimate: medium
   - Kind: backend

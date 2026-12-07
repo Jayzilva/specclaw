@@ -184,6 +184,95 @@ check "AC-13 ask for fresh, skip after decline (one line), skip when an item lin
   '[ "$a1" = ask ] && [ "$a2" = skip ] && [ "$(grep -cx 050-fresh $SC/pm/declined)" = 1 ] \
    && [ "$a3" = skip ] && [ "$a4" = ask ]'
 
+# --- T3: releases, notes, releases.json (AC-8, AC-9, AC-10) -----------------
+
+mkdir -p "$SC/changes/051-x" "$SC/changes/archive/040-old"
+echo "# Proposal: Contract link" > "$SC/changes/051-x/proposal.md"
+echo "# Change: Old lean change" > "$SC/changes/archive/040-old/change.md"
+ri="$(pm item new "$SC" customer-release "Client demo" --owner @rel-owner --estimate 3h --billable yes)"
+rif="$(item_md "$ri")"
+pm release new "$SC" 1.2.0 --target 2026-12-20 --billing-milestone yes > /dev/null; rn=$?
+rel="$SC/releases/1.2.0/release.md"
+pm release new "$SC" 1.2.0 > "$TMP/out" 2>&1; rdup=$?
+pm release new "$SC" "../x" > "$TMP/out" 2>&1; rbad=$?
+pm release add "$SC" 1.2.0 051-x && pm release add "$SC" 1.2.0 051-x \
+  && pm release add "$SC" 1.2.0 040-old && pm release add "$SC" 1.2.0 "${ri:0:5}"; ra=$?
+pm release add "$SC" 1.2.0 999-nope > "$TMP/out" 2>&1; runk=$?
+pm release add "$SC" 1.2.0 archive > "$TMP/out" 2>&1; rarch=$?
+json_ok="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+r = d["releases"][0]
+ok = (len(d["releases"]) == 1 and r["version"] == "1.2.0" and r["target"] == "2026-12-20"
+      and r["changes"] == ["051-x", "040-old"] and r["status"] == "planning"
+      and r["billingMilestone"] is True and r["items"] == [sys.argv[2]])
+print("yes" if ok else "no: %r" % d)
+' "$SC/releases.json" "${ri:0:5}")"
+check "AC-8 release new + add change and item: scope, item Release, releases.json shape; unknown exits 2" \
+  '[ "$rn" = 0 ] && [ "$rdup" = 2 ] && [ "$rbad" = 2 ] && [ "$ra" = 0 ] && [ "$runk" = 2 ] && [ "$rarch" = 2 ] \
+   && grep -qx "# Release: 1.2.0" "$rel" && grep -qx "\*\*Target:\*\* 2026-12-20" "$rel" \
+   && grep -qx "\*\*Status:\*\* planning" "$rel" && grep -qx "\*\*Billing milestone:\*\* yes" "$rel" \
+   && [ "$(grep -cx -- "- 051-x" "$rel")" = 1 ] && grep -qx -- "- ${ri:0:5}" "$rel" \
+   && grep -qx "\*\*Release:\*\* 1.2.0" "$rif" && [ "$json_ok" = yes ]'
+[ "$json_ok" = yes ] || echo "  $json_ok"
+
+# An item lives in one release only; remove clears its Release
+pm release new "$SC" 1.10.0 > /dev/null && pm release add "$SC" 1.10.0 "${ri:0:5}"; r1=$?
+order="$(python3 -c 'import json,sys; print(" ".join(r["version"] for r in json.load(open(sys.argv[1]))["releases"]))' "$SC/releases.json")"
+moved=0; ! grep -qx -- "- ${ri:0:5}" "$rel" && grep -qx "\*\*Release:\*\* 1.10.0" "$rif" && moved=1
+pm release remove "$SC" 1.10.0 "${ri:0:5}"; r2=$?
+check "item moves between releases; remove clears Release; releases.json sorted naturally" \
+  '[ "$r1" = 0 ] && [ "$moved" = 1 ] && [ "$order" = "1.2.0 1.10.0" ] && [ "$r2" = 0 ] \
+   && grep -qx "\*\*Release:\*\*" "$rif" && ! grep -qx -- "- ${ri:0:5}" "$SC/releases/1.10.0/release.md"'
+pm release add "$SC" 1.2.0 "${ri:0:5}"
+
+# AC-9 go/no-go gate
+pm release status "$SC" 1.2.0 released > "$TMP/out" 2>&1; rs1=$?
+st1="$(grep "^\*\*Status:\*\*" "$rel")"
+pm release status "$SC" 1.2.0 frozen; rs2=$?
+sed -i 's/^- \[ \] /- [x] /' "$rel"
+pm release status "$SC" 1.2.0 released; rs3=$?
+check "AC-9 released with open boxes exits 1 naming them; ticked exits 0 and Status released" \
+  '[ "$rs1" = 1 ] && grep -q "UAT signed off" "$TMP/out" && [ "$st1" = "**Status:** planning" ] \
+   && [ "$rs2" = 0 ] && [ "$rs3" = 0 ] && grep -qx "\*\*Status:\*\* released" "$rel" \
+   && grep -q "\"status\": \"released\"" "$SC/releases.json"'
+pm release new "$SC" 1.3.0 > /dev/null
+pm release status "$SC" 1.3.0 released --force "hotfix"; rf=$?
+check "status released --force records the reason under the checklist" \
+  '[ "$rf" = 0 ] && grep -qx "Released without full go/no-go: hotfix" "$SC/releases/1.3.0/release.md" \
+   && grep -qx "\*\*Status:\*\* released" "$SC/releases/1.3.0/release.md"'
+
+# AC-10 notes: change titles + done client-visible items, no money or hours
+hid="$(pm item new "$SC" other "Internal tidy" --owner @rel-owner)"
+pm release add "$SC" 1.2.0 "${hid:0:5}"
+pm item log "$SC" "${ri:0:5}" 2h "demo prep" --who @rel-owner
+sed -i 's/^Client accepted:$/Client accepted: @client 2026-12-07/' "$rif"
+pm item close "$SC" "${ri:0:5}" && pm item set "$SC" "${ri:0:5}" client-visible yes
+np="$(pm release notes "$SC" 1.2.0)"; rno=$?
+notes="$SC/releases/1.2.0/release-notes.md"
+cp "$notes" "$TMP/out"
+check "AC-10 notes list change titles and done client-visible items only; no money, hours or owners" \
+  '[ "$rno" = 0 ] && [ "$np" = "$notes" ] && grep -qx "# Release notes: 1.2.0" "$notes" \
+   && grep -qx -- "- Contract link" "$notes" && grep -qx -- "- Old lean change" "$notes" \
+   && grep -qx -- "- Client demo" "$notes" && ! grep -q "Internal tidy" "$notes" \
+   && grep -q "2026-12-20" "$notes" \
+   && ! grep -qE "Billable|Estimate|Actual|h ·|@rel-owner|[0-9]h\b" "$notes"'
+
+# Guard: a hand-written releases.json without releases/ is never silently replaced
+G="$TMP/guard/.specclaw"; mkdir -p "$G"
+printf '%s\n' '{"releases":[{"version":"0.9.0","target":"2026-11-30","changes":["010-a"]}]}' > "$G/releases.json"
+cp "$G/releases.json" "$TMP/psa.json"
+pm releases-json "$G" > "$TMP/out" 2>&1; rg1=$?
+cmp -s "$G/releases.json" "$TMP/psa.json"; same1=$?
+pm release new "$G" 1.0.0 > "$TMP/out2" 2>&1; rg2=$?
+cmp -s "$G/releases.json" "$TMP/psa.json"; same2=$?
+pm releases-json "$G" --import > /dev/null; rg3=$?
+gj="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["releases"][0]; print(r["version"], r["target"], ",".join(r["changes"]), r["status"], r["billingMilestone"])' "$G/releases.json")"
+check "guard: releases-json and release new exit 1 without releases/, file unchanged; --import creates release.md" \
+  '[ "$rg1" = 1 ] && grep -q -- "--import" "$TMP/out" && [ "$same1" = 0 ] && [ "$rg2" = 1 ] && [ "$same2" = 0 ] \
+   && [ ! -d "$G/releases/1.0.0" ] && [ "$rg3" = 0 ] && grep -qx "# Release: 0.9.0" "$G/releases/0.9.0/release.md" \
+   && grep -qx -- "- 010-a" "$G/releases/0.9.0/release.md" && [ "$gj" = "0.9.0 2026-11-30 010-a planning False" ]'
+
 
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

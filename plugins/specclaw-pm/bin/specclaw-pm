@@ -18,9 +18,15 @@
 #   specclaw-pm item list <dir> [--type T] [--release V] [--status S]
 #   specclaw-pm ask <dir> <change>                        print ask or skip (PM planning prompt)
 #   specclaw-pm decline <dir> <change>                    record that PM planning was declined
+#   specclaw-pm release new <dir> <version> [--target YYYY-MM-DD] [--billing-milestone yes|no]
+#   specclaw-pm release add|remove <dir> <version> <change-or-item>
+#   specclaw-pm release status <dir> <version> planning|frozen|released [--force "<reason>"]
+#   specclaw-pm release notes <dir> <version>              write releases/<v>/release-notes.md
+#   specclaw-pm releases-json <dir> [--import]             regenerate <dir>/releases.json
 # Exit: 0 ok, 1 refused, 2 usage or validation error.
 import argparse
 import datetime
+import json
 import os
 import re
 import sys
@@ -697,6 +703,389 @@ def cmd_next(a):
 
 
 # ---------------------------------------------------------------------------
+# releases: release.md per version, scope edit, go/no-go gate, notes, releases.json
+# ---------------------------------------------------------------------------
+
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+RELEASE_STATUSES = ("planning", "frozen", "released")
+REL_LABELS = ["Target", "Status", "Billing milestone"]
+
+
+def _shown(path):
+    """Printed paths use / on every platform so scripts can compare them."""
+    return path.replace(os.sep, "/") if os.sep != "/" else path
+
+
+def releases_dir(specclaw_dir):
+    return os.path.join(specclaw_dir, "releases")
+
+
+def releases_json_path(specclaw_dir):
+    return os.path.join(specclaw_dir, "releases.json")
+
+
+def version_arg(s):
+    if not VERSION_RE.match(s or ""):
+        raise Usage("bad version %r (letters, digits, '.', '_', '-'; must start with a letter or digit)" % s)
+    return s
+
+
+def release_path(specclaw_dir, version):
+    return os.path.join(releases_dir(specclaw_dir), version, "release.md")
+
+
+def find_release(specclaw_dir, version):
+    p = release_path(specclaw_dir, version_arg(version))
+    if not os.path.isfile(p):
+        raise Usage("no release %r (run: specclaw-pm release new %s %s)" % (version, specclaw_dir, version))
+    return p
+
+
+def guard_releases_json(specclaw_dir):
+    """Never silently replace a hand-written releases.json (PSA's file) that has no release.md folders."""
+    if os.path.isfile(releases_json_path(specclaw_dir)) and not os.path.isdir(releases_dir(specclaw_dir)):
+        raise Refused("%s exists but %s/ does not; run `specclaw-pm releases-json %s --import` first to "
+                      "create release.md folders from it" % (releases_json_path(specclaw_dir),
+                                                             releases_dir(specclaw_dir), specclaw_dir))
+
+
+def set_rel_field(text, label, value):
+    rx = _field_re(label)
+    line = field_line(label, value)
+    if rx.search(text):
+        return rx.sub(lambda _m: line, text, count=1)
+    lines = text.split("\n")
+    last = None
+    for i, ln in enumerate(lines):
+        if any(_field_re(lb).match(ln) for lb in REL_LABELS):
+            last = i
+    if last is None:
+        t = next((i for i, ln in enumerate(lines) if ln.startswith("# ")), -1)
+        lines[t + 1:t + 1] = ["", line]
+    else:
+        lines.insert(last + 1, line)
+    return "\n".join(lines)
+
+
+def render_release(version, target, billing, changes=(), items=()):
+    try:
+        body = read_text(os.path.join(TEMPLATES, "release.md"))
+    except OSError:
+        raise Usage("template missing: %s" % os.path.join(TEMPLATES, "release.md"))
+    text = "\n".join(["# Release: " + version, "", field_line("Target", target or ""),
+                      field_line("Status", "planning"), field_line("Billing milestone", billing), "",
+                      body.replace("\r", "").strip("\n"), ""])
+    for c in changes:
+        text = scope_add(text, "Changes", c)
+    for i in items:
+        text = scope_add(text, "Items", i)
+    return text
+
+
+def _sub_bounds(lines, heading):
+    """(start, end) of the list under `### heading` (stops at the next ### or ## heading)."""
+    for i, ln in enumerate(lines):
+        if ln.strip() == "### " + heading:
+            end = len(lines)
+            for j in range(i + 1, len(lines)):
+                if lines[j].startswith("### ") or lines[j].startswith("## "):
+                    end = j
+                    break
+            return i + 1, end
+    return None
+
+
+def scope_list(text, heading):
+    lines = text.split("\n")
+    b = _sub_bounds(lines, heading)
+    if not b:
+        return []
+    return [ln[2:].strip() for ln in lines[b[0]:b[1]] if ln.startswith("- ") and ln[2:].strip()]
+
+
+def scope_add(text, heading, name):
+    if name in scope_list(text, heading):
+        return text
+    lines = text.split("\n")
+    b = _sub_bounds(lines, heading)
+    if b is None:  # heading missing: add it under ## Scope, or create both
+        sb = next((i for i, ln in enumerate(lines) if ln.strip() == "## Scope"), None)
+        if sb is None:
+            while lines and lines[-1] == "":
+                lines.pop()
+            lines += ["", "## Scope", "### " + heading, "- " + name, ""]
+        else:
+            lines[sb + 1:sb + 1] = ["### " + heading, "- " + name]
+        return "\n".join(lines)
+    start, end = b
+    k = end
+    while k > start and not lines[k - 1].startswith("- "):
+        k -= 1
+    lines.insert(k, "- " + name)
+    return "\n".join(lines)
+
+
+def scope_remove(text, heading, name):
+    lines = text.split("\n")
+    b = _sub_bounds(lines, heading)
+    if not b:
+        return text
+    keep = [ln for ln in lines[b[0]:b[1]] if not (ln.startswith("- ") and ln[2:].strip() == name)]
+    return "\n".join(lines[:b[0]] + keep + lines[b[1]:])
+
+
+def change_path(specclaw_dir, name):
+    """Folder of an active or archived change, or None."""
+    if not name or name in (".", "..", "archive") or "/" in name or "\\" in name:
+        return None
+    for p in (os.path.join(specclaw_dir, "changes", name),
+              os.path.join(specclaw_dir, "changes", "archive", name)):
+        if os.path.isdir(p):
+            return p
+    return None
+
+
+def change_title(path):
+    for fname, prefix in (("proposal.md", "# Proposal:"), ("change.md", "# Change:")):
+        try:
+            for ln in read_text(os.path.join(path, fname)).split("\n"):
+                if ln.startswith(prefix) and ln[len(prefix):].strip():
+                    return ln[len(prefix):].strip()
+        except OSError:
+            pass
+    return os.path.basename(path)
+
+
+def item_title(text):
+    for ln in text.split("\n"):
+        if ln.startswith("# Item: "):
+            return ln[len("# Item: "):].strip()
+        if ln.startswith("# "):
+            return ln[2:].strip()
+    return ""
+
+
+def _item_ref(specclaw_dir, name):
+    """(canonical id, item.md path) or None."""
+    try:
+        p = find_item(specclaw_dir, name)
+    except Usage:
+        return None
+    iid = get_field(read_text(p), "Id")
+    if not iid:
+        m = ID_DIR_RE.match(os.path.basename(os.path.dirname(p)))
+        iid = "I-%03d" % int(m.group(1))
+    return iid, p
+
+
+def iter_releases(specclaw_dir):
+    d = releases_dir(specclaw_dir)
+    out = []
+    if os.path.isdir(d):
+        for v in os.listdir(d):
+            p = os.path.join(d, v, "release.md")
+            if VERSION_RE.match(v) and os.path.isfile(p):
+                out.append((v, p))
+    return sorted(out, key=lambda vp: version_key(vp[0]))
+
+
+def version_key(v):
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", v) if p != ""]
+
+
+def write_releases_json(specclaw_dir):
+    rows = []
+    for v, p in iter_releases(specclaw_dir):
+        t = read_text(p)
+        target = get_field(t, "Target") or None
+        rows.append({
+            "version": v,
+            "target": target,
+            "changes": scope_list(t, "Changes"),
+            "status": get_field(t, "Status") or "planning",
+            "billingMilestone": (get_field(t, "Billing milestone") or "no").lower() == "yes",
+            "items": scope_list(t, "Items"),
+        })
+    write_atomic(releases_json_path(specclaw_dir),
+                 json.dumps({"releases": rows}, indent=2, ensure_ascii=False) + "\n")
+
+
+def release_new(a):
+    version = version_arg(a.version)
+    target = date_arg(a.target) if a.target else ""
+    billing = (a.billing_milestone or "no").lower()
+    if billing not in YES_NO:
+        raise Usage("bad billing milestone %r (yes|no)" % a.billing_milestone)
+    guard_releases_json(a.dir)
+    d = os.path.join(releases_dir(a.dir), version)
+    if os.path.exists(os.path.join(d, "release.md")):
+        raise Usage("release %s already exists" % version)
+    os.makedirs(d, exist_ok=True)
+    write_atomic(os.path.join(d, "release.md"), render_release(version, target, billing))
+    write_releases_json(a.dir)
+    print(_shown(os.path.join(d, "release.md")))
+    return 0
+
+
+def _scope_edit(a, adding):
+    path = find_release(a.dir, a.version)
+    guard_releases_json(a.dir)
+    version = a.version
+    name = one_line(a.name or "", "name")
+    text = read_text(path)
+    cp = change_path(a.dir, name)
+    if cp is not None:
+        new = scope_add(text, "Changes", name) if adding else scope_remove(text, "Changes", name)
+        if new != text:
+            write_atomic(path, new)
+        write_releases_json(a.dir)
+        return 0
+    ref = _item_ref(a.dir, name)
+    if ref is None:
+        if not adding and name in scope_list(text, "Changes"):
+            write_atomic(path, scope_remove(text, "Changes", name))
+            write_releases_json(a.dir)
+            return 0
+        raise Usage("%r is neither a change folder in %s/changes (active or archive) nor an item"
+                    % (name, a.dir))
+    iid, ipath = ref
+    itext = read_text(ipath)
+    if adding:
+        for v, p in iter_releases(a.dir):  # an item lives in one release only
+            if v != version:
+                t = read_text(p)
+                if iid in scope_list(t, "Items"):
+                    write_atomic(p, scope_remove(t, "Items", iid))
+        new = scope_add(text, "Items", iid)
+        if new != text:
+            write_atomic(path, new)
+        if (get_field(itext, "Release") or "") != version:
+            write_atomic(ipath, set_field(itext, "Release", version))
+    else:
+        new = scope_remove(text, "Items", iid)
+        if new != text:
+            write_atomic(path, new)
+        if (get_field(itext, "Release") or "") == version:
+            write_atomic(ipath, set_field(itext, "Release", ""))
+    write_releases_json(a.dir)
+    return 0
+
+
+def release_add(a):
+    return _scope_edit(a, True)
+
+
+def release_remove(a):
+    return _scope_edit(a, False)
+
+
+def _gonogo_bounds(lines):
+    for i, ln in enumerate(lines):
+        if ln.strip() == "## Go / no-go":
+            end = len(lines)
+            for j in range(i + 1, len(lines)):
+                if lines[j].startswith("## "):
+                    end = j
+                    break
+            return i + 1, end
+    return None
+
+
+def release_status(a):
+    path = find_release(a.dir, a.version)
+    if a.status not in RELEASE_STATUSES:
+        raise Usage("bad release status %r; valid: %s" % (a.status, " ".join(RELEASE_STATUSES)))
+    guard_releases_json(a.dir)
+    text = read_text(path)
+    if a.status == "released":
+        lines = text.split("\n")
+        b = _gonogo_bounds(lines)
+        open_boxes = [ln[len("- [ ]"):].strip() for ln in (lines[b[0]:b[1]] if b else [])
+                      if ln.startswith("- [ ]")]
+        if open_boxes:
+            if a.force is None:
+                raise Refused("cannot release %s: go/no-go boxes not ticked: %s; tick them or use "
+                              "--force \"<reason>\"" % (a.version, "; ".join(open_boxes)))
+            reason = one_line(a.force, "reason")
+            if not reason:
+                raise Usage("--force needs a reason")
+            k = b[1]
+            while k > b[0] and lines[k - 1].strip() == "":
+                k -= 1
+            lines.insert(k, "Released without full go/no-go: " + reason)
+            text = "\n".join(lines)
+    elif a.force is not None:
+        raise Usage("--force applies only to status released")
+    write_atomic(path, set_rel_field(text, "Status", a.status))
+    write_releases_json(a.dir)
+    return 0
+
+
+def release_notes(a):
+    path = find_release(a.dir, a.version)
+    text = read_text(path)
+    out = ["# Release notes: " + a.version, ""]
+    target = get_field(text, "Target")
+    if target:
+        out += ["Target date: " + target, ""]
+    out.append("## Changes")
+    for name in scope_list(text, "Changes"):
+        cp = change_path(a.dir, name)
+        out.append("- " + (change_title(cp) if cp else name))
+    out += ["", "## Also in this release"]
+    for iid in scope_list(text, "Items"):
+        ref = _item_ref(a.dir, iid)
+        if ref is None:
+            continue
+        itext = read_text(ref[1])
+        if get_field(itext, "Status") == "done" and get_field(itext, "Client visible") == "yes":
+            out.append("- " + item_title(itext))
+    out.append("")
+    dest = os.path.join(os.path.dirname(path), "release-notes.md")
+    write_atomic(dest, "\n".join(out))
+    print(_shown(dest))
+    return 0
+
+
+def _import_releases_json(specclaw_dir):
+    try:
+        data = json.loads(read_text(releases_json_path(specclaw_dir)))
+    except (OSError, ValueError) as e:
+        raise Usage("cannot read %s: %s" % (releases_json_path(specclaw_dir), e))
+    rows = data.get("releases") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise Usage("%s has no releases list" % releases_json_path(specclaw_dir))
+    os.makedirs(releases_dir(specclaw_dir), exist_ok=True)
+    for r in rows:
+        if not isinstance(r, dict) or not VERSION_RE.match(str(r.get("version") or "")):
+            print("specclaw-pm: skipped release entry without a valid version: %r" % (r,), file=sys.stderr)
+            continue
+        v = str(r["version"])
+        p = release_path(specclaw_dir, v)
+        if os.path.exists(p):
+            continue
+        target = r.get("target") or ""
+        if target and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(target)):
+            target = ""
+        changes = [str(c) for c in (r.get("changes") or []) if str(c).strip()]
+        items = [str(c) for c in (r.get("items") or []) if str(c).strip()]
+        billing = "yes" if r.get("billingMilestone") is True else "no"
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        write_atomic(p, render_release(v, str(target), billing, changes, items))
+
+
+def cmd_releases_json(a):
+    if a.do_import:
+        if os.path.isfile(releases_json_path(a.dir)):
+            _import_releases_json(a.dir)
+    else:
+        guard_releases_json(a.dir)
+    write_releases_json(a.dir)
+    print(_shown(releases_json_path(a.dir)))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # cli: subcommand table. Later tasks add rows (item close/drop/occur/show/list, ask, decline,
 # release new/add/remove/status/notes, releases-json, board) without changing main().
 # ---------------------------------------------------------------------------
@@ -800,13 +1189,65 @@ def _add_decline(sub):
     p.set_defaults(func=cmd_decline)
 
 
+def _add_release_new(sub):
+    p = sub.add_parser("new", help="create releases/<version>/release.md")
+    p.add_argument("dir")
+    p.add_argument("version")
+    p.add_argument("--target")
+    p.add_argument("--billing-milestone", dest="billing_milestone")
+    p.set_defaults(func=release_new)
+
+
+def _add_release_add(sub):
+    p = sub.add_parser("add", help="add a change or item to a release's scope")
+    p.add_argument("dir")
+    p.add_argument("version")
+    p.add_argument("name")
+    p.set_defaults(func=release_add)
+
+
+def _add_release_remove(sub):
+    p = sub.add_parser("remove", help="remove a change or item from a release's scope")
+    p.add_argument("dir")
+    p.add_argument("version")
+    p.add_argument("name")
+    p.set_defaults(func=release_remove)
+
+
+def _add_release_status(sub):
+    p = sub.add_parser("status", help="set planning, frozen or released (go/no-go gate)")
+    p.add_argument("dir")
+    p.add_argument("version")
+    p.add_argument("status")
+    p.add_argument("--force", metavar="REASON")
+    p.set_defaults(func=release_status)
+
+
+def _add_release_notes(sub):
+    p = sub.add_parser("notes", help="write releases/<version>/release-notes.md")
+    p.add_argument("dir")
+    p.add_argument("version")
+    p.set_defaults(func=release_notes)
+
+
+def _add_releases_json(sub):
+    p = sub.add_parser("releases-json", help="regenerate releases.json from release.md files")
+    p.add_argument("dir")
+    p.add_argument("--import", dest="do_import", action="store_true",
+                   help="first create release.md folders from an existing releases.json")
+    p.set_defaults(func=cmd_releases_json)
+
+
 # group -> list of adders; None is the top level.
 COMMANDS = {
-    None: [_add_next, _add_ask, _add_decline],
+    None: [_add_next, _add_ask, _add_decline, _add_releases_json],
     "item": [_add_item_new, _add_item_set, _add_item_log, _add_item_close, _add_item_drop,
              _add_item_occur, _add_item_show, _add_item_list],
+    "release": [_add_release_new, _add_release_add, _add_release_remove, _add_release_status,
+                _add_release_notes],
 }
-GROUP_HELP = {"item": "items: new, set, log, close, drop, occur, show, list"}
+GROUP_HELP = {"item": "items: new, set, log, close, drop, occur, show, list",
+              "release": "releases: new, add, remove, status, notes"}
 
 
 def build_parser():
