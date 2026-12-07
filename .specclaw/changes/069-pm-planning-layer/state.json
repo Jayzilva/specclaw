@@ -1,0 +1,13 @@
+{
+  "change": "069-pm-planning-layer",
+  "phase": "build",
+  "branch": "specclaw/069-pm-planning-layer",
+  "size": "architectural",
+  "phases": {
+    "proposal": {"status":"approved","at":"2026-12-07T07:57:02Z"},
+    "spec": {"status":"done","at":"2026-12-07T07:59:21Z"},
+    "design": {"status":"done","at":"2026-12-07T08:00:21Z"},
+    "tasks": {"status":"done","at":"2026-12-07T08:02:21Z"},
+    "build": {"status":"in-progress","at":"2026-12-07T08:08:14Z"}
+  }
+}
