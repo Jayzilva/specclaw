@@ -124,7 +124,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 12 — Changelog
 
-- [ ] `T8` — Docs: CHANGELOG 0.9.18 entry for specclaw-pm
+- [x] `T8` — Docs: CHANGELOG 0.9.18 entry for specclaw-pm
   - Files: CHANGELOG.md
   - Estimate: small
   - Kind: docs

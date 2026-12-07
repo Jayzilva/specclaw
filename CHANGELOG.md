@@ -4,6 +4,35 @@ All notable changes to specclaw are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.18] — 2026-12-07
+
+### Added
+- **`specclaw-pm`, a planning layer for the work that is not code.** specclaw tracked one kind of
+  work, the change, so a project plan built from `.specclaw/` showed only technical scope. Spikes,
+  knowledge transfer, meetings, release planning, customer releases and support lived in Jira or
+  nowhere, and the hours spent on them were invisible to anyone costing the project. The new add-on
+  keeps that work next to the changes:
+  - **Typed items** in `.specclaw/items/I-NNN-<type>-<slug>/item.md`, with their own counter so dev
+    change numbers are never touched. Each type has its own body and its own done check (a spike
+    closes on a written decision, KT on a sign-off line, a customer release on client acceptance).
+  - **Billable per item**, defaulting from a new `pm:` block (KT and meetings ship non-billable) and
+    copied onto the item at creation, so editing config never re-bills old work.
+  - **Hours** as `Estimate: 4h · Actual: 3h`, with `Actual` summed from `## Log` lines.
+  - **Four meeting modes** (`series`, `occurrence`, `series+client`, `capacity`), chosen with the user.
+  - **Releases** in `.specclaw/releases/<version>/release.md` with scope, a go/no-go gate and customer
+    release notes that never carry hours or money. `releases.json` is regenerated as a superset of
+    the shape existing readers use (`version`, `target`, `changes`), and a hand-written one is never
+    overwritten without `--import`.
+  - **One board**, `BOARD.md` and `--json`, showing changes and items together per release.
+  - **Human steps per change**, `.specclaw/steps/<change>.md`. In AI-native work the agent builds, but
+    people still gather requirements, review, test, deploy, configure, debug, document and monitor.
+    Each change gets a checklist from a per-project profile (default: the change's size). Planning,
+    code review and peer review tick themselves from `state.json`, forward only. Who may tick is a
+    project setting (`any`, `owner`, `listed`), and each step logs hours, so a change's effort is
+    people plus agents. Steps are tracking only and never block a command.
+- Core `/specclaw:plan` asks once per change whether to plan PM tasks and human steps too, only when `specclaw-pm` is
+  installed. The session-start hook suggests the plugin when `.specclaw/items/` exists.
+
 ## [0.8.0] — 2026-10-12
 
 ### Changed
