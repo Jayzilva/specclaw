@@ -53,7 +53,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 5 — specclaw-psa CLI
 
-- [ ] `T5` — `plugins/specclaw-psa/bin/specclaw-psa`: link, time (HTTP client), check, hook install/uninstall; tests with a 127.0.0.1 stub server (AC-9..AC-12)
+- [x] `T5` — `plugins/specclaw-psa/bin/specclaw-psa`: link, time (HTTP client), check, hook install/uninstall; tests with a 127.0.0.1 stub server (AC-9..AC-12)
   - Files: plugins/specclaw-psa/bin/specclaw-psa, plugins/specclaw-psa/tests/run-psa-tests.sh
   - Estimate: large
   - Kind: backend

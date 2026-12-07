@@ -1,0 +1,607 @@
+#!/usr/bin/env python3
+# specclaw-psa — One Global Portal PSA sync for specclaw (change 070, FR-10..FR-13).
+#
+# Usage:
+#   specclaw-psa link <dir> --url <https://...> --project <KEY>
+#                                   write the column-0 psa: block in <dir>/config.yaml and set
+#                                   pm.time.store: psa; the rest of the file stays byte-identical
+#   specclaw-psa time <dir> <hours> "<note>" --on <change:H<n> | change:T<n> | I-NNN> [--date D]
+#                                   POST one time entry to {psa.url}/api/psa/time
+#                                   (bearer token from ~/.onegp/psa-token, never printed)
+#   specclaw-psa check <dir>        exit 0 when <dir>/sync/snapshot.json matches `specclaw-pm export`,
+#                                   1 when stale or missing (names the first differing key path)
+#   specclaw-psa hook install|uninstall <dir>
+#                                   git pre-commit block that restages a fresh snapshot when files
+#                                   under <dir> are staged; keeps any existing hook
+# Exit: 0 ok, 1 refused or failed (the message names the fix), 2 usage error.
+# python3 stdlib only.
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+sys.dont_write_bytecode = True  # importing the specclaw-pm libs must not leave __pycache__ behind
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PM_BIN = os.path.normpath(os.path.join(HERE, "..", "..", "specclaw-pm", "bin", "specclaw-pm"))
+PM_LIB = os.path.normpath(os.path.join(HERE, "..", "..", "specclaw-pm", "lib"))
+
+TOKEN_REL = (".onegp", "psa-token")
+TIMEOUT = 15
+HOOK_BEGIN = "# >>> specclaw-psa"
+HOOK_END = "# <<< specclaw-psa"
+KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+URL_RE = re.compile(r"^https?://[^\s/\"'?#]+[^\s\"']*$")
+TARGET_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*):([HhTt]\d+(?:\.\d+)?)$")
+ITEM_RE = re.compile(r"^[Ii]-(\d+)$")
+ID_DIR_RE = re.compile(r"^I-(\d+)(?:-|$)")
+NOT_LINKED = "this repo is not linked to One Global Portal PSA: run specclaw-psa link"
+
+
+class Usage(Exception):
+    """exit 2"""
+
+
+class Refused(Exception):
+    """exit 1"""
+
+
+def slash(p):
+    return p.replace("\\", "/")
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def write_atomic(path, data):
+    """Write bytes via a temp file in the same directory; keep the old mode when the file exists."""
+    d = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except OSError:
+        mode = None
+    fd, tmp = tempfile.mkstemp(prefix=".specclaw-psa-", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+        os.chmod(path, mode if mode is not None else 0o644)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def need_dir(d):
+    if not os.path.isdir(d):
+        raise Usage("no such directory: %s" % slash(d))
+
+
+def _clean(v):
+    """A YAML scalar's value: comment and surrounding quotes removed."""
+    v = v.strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        return v[1:end] if end > 0 else v[1:]
+    v = re.sub(r"\s+#.*$", "", v).strip()
+    return "" if v.startswith("#") else v
+
+
+def _lines(text):
+    return text.splitlines(keepends=True)
+
+
+def _top_key(line):
+    """Name of a column-0 `key:` line with no inline value (a block opener), else None."""
+    m = re.match(r"^([A-Za-z0-9_-]+):[ \t]*(#.*)?\r?\n?$", line)
+    return m.group(1) if m else None
+
+
+def _is_col0(line):
+    """A column-0 content line (ends any block). Column-0 comments and blank lines do not."""
+    s = line.rstrip("\r\n")
+    return bool(s) and not s[0].isspace() and not s.startswith("#")
+
+
+def _block_range(lines, name):
+    """(start, end) of the first column-0 `name:` block: start is the opener, end is one past its
+    last indented line (trailing blank lines and column-0 comments are not part of it; a column-0
+    comment between indented lines is, as YAML ignores it)."""
+    for i, line in enumerate(lines):
+        if _top_key(line) == name:
+            end = i + 1
+            j = i + 1
+            while j < len(lines) and not _is_col0(lines[j]):
+                s = lines[j].rstrip("\r\n")
+                if s and s[0].isspace():
+                    end = j + 1
+                j += 1
+            return i, end
+    return None
+
+
+def _nl(lines):
+    """Make sure the last line ends with a newline before appending."""
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+
+
+# ---------------------------------------------------------------------------
+# config: psa block and pm.time.store
+# ---------------------------------------------------------------------------
+
+def read_psa(specclaw_dir):
+    """{'url', 'project_key'} from the column-0 psa: block, or None when the block is absent."""
+    try:
+        text = read_bytes(os.path.join(specclaw_dir, "config.yaml")).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines = _lines(text)
+    r = _block_range(lines, "psa")
+    if r is None:
+        return None
+    out = {"url": "", "project_key": ""}
+    for line in lines[r[0] + 1:r[1]]:
+        m = re.match(r"^  ([A-Za-z0-9_-]+):(.*)$", line.rstrip("\r\n"))
+        if m and m.group(1) in out:
+            out[m.group(1)] = _clean(m.group(2))
+    return out
+
+
+def set_store_psa(lines):
+    """Set pm: → time: → store: psa in place, adding the keys or the pm: block when absent."""
+    r = _block_range(lines, "pm")
+    if r is None:
+        _nl(lines)
+        if lines and lines[-1].strip():
+            lines.append("\n")
+        lines += ["pm:\n", "  time:\n", "    store: psa\n"]
+        return
+    start, end = r
+    for i in range(start + 1, end):
+        s = lines[i].rstrip("\r\n")
+        m = re.match(r"^  time:(.*)$", s)
+        if not m:
+            continue
+        if _clean(m.group(1)) != "":
+            raise Refused("pm.time in config.yaml is not a block: set pm: → time: → store: psa by hand")
+        # the time: sub-block: following lines indented deeper than two spaces (or blank)
+        j = i + 1
+        while j < end:
+            t = lines[j].rstrip("\r\n")
+            if t.strip() and not t.startswith("   "):
+                break
+            m2 = re.match(r"^(    store:[ \t]*)(\"[^\"]*\"|'[^']*'|[^\s#]*)(.*)$", t)
+            if m2:
+                rest = m2.group(3)
+                if m2.group(2) == "" and rest.startswith("#"):
+                    rest = " " + rest
+                eol = lines[j][len(t):]
+                lines[j] = m2.group(1) + "psa" + rest + eol
+                return
+            j += 1
+        lines.insert(i + 1, "    store: psa\n")
+        return
+    _nl(lines)  # only matters when the pm block is the file's last line
+    lines[end:end] = ["  time:\n", "    store: psa\n"]
+
+
+def set_psa_block(lines, url, key):
+    block = ["psa:\n", '  url: "%s"\n' % url, '  project_key: "%s"\n' % key]
+    r = _block_range(lines, "psa")
+    if r is not None:
+        lines[r[0]:r[1]] = block
+        return
+    _nl(lines)
+    if lines and lines[-1].strip():
+        lines.append("\n")
+    lines += block
+
+
+def cmd_link(a):
+    need_dir(a.dir)
+    url, key = a.url.strip(), a.project.strip()
+    if not URL_RE.match(url):
+        raise Usage("bad --url %r (use http:// or https://, no spaces or quotes)" % a.url)
+    if not KEY_RE.match(key):
+        raise Usage("bad --project %r (1-32 letters, digits, _ or -)" % a.project)
+    path = os.path.join(a.dir, "config.yaml")
+    if not os.path.isfile(path):
+        raise Refused("no %s: run specclaw-ensure-init %s first" % (slash(path), slash(a.dir)))
+    try:
+        text = read_bytes(path).decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused("%s is not UTF-8" % slash(path))
+    lines = _lines(text)
+    set_store_psa(lines)
+    set_psa_block(lines, url, key)
+    new = "".join(lines)
+    if new != text:
+        write_atomic(path, new.encode("utf-8"))
+    print("linked %s to One Global Portal PSA project %s (%s); pm.time.store: psa"
+          % (slash(a.dir), key, url))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# time
+# ---------------------------------------------------------------------------
+
+def pm_libs():
+    if PM_LIB not in sys.path:
+        sys.path.insert(0, PM_LIB)
+    try:
+        import pm_steps
+        import pm_tasks
+    except ImportError:
+        raise Usage("specclaw-pm libraries not found at %s: install specclaw-pm (same version)"
+                    % slash(PM_LIB))
+    return pm_steps, pm_tasks
+
+
+def parse_target(s):
+    """(kind, change or None, id, display) or Usage."""
+    s = (s or "").strip()
+    m = ITEM_RE.match(s)
+    if m:
+        iid = "I-%03d" % int(m.group(1))
+        return "item", None, iid, iid
+    m = TARGET_RE.match(s)
+    if m:
+        ref = m.group(2).upper()
+        kind = "step" if ref.startswith("H") else "task"
+        if kind == "step" and "." in ref:
+            raise Usage("bad step id %r (use H<n>)" % m.group(2))
+        return kind, m.group(1), ref, "%s:%s" % (m.group(1), ref)
+    raise Usage("bad --on %r (use <change>:H<n>, <change>:T<n> or I-NNN)" % s)
+
+
+def target_exists(specclaw_dir, kind, change, tid, pm_steps, pm_tasks):
+    if kind == "item":
+        d = os.path.join(specclaw_dir, "items")
+        want = int(tid[2:])
+        names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+        return any(ID_DIR_RE.match(n) and int(ID_DIR_RE.match(n).group(1)) == want
+                   and os.path.isdir(os.path.join(d, n)) for n in names)
+    if kind == "step":
+        n = int(tid[1:])
+        return any(s["n"] == n for s in pm_steps.iter_steps(specclaw_dir, change))
+    cdir = pm_steps.change_dir(specclaw_dir, change)
+    if cdir is None:
+        return False
+    tasks, _ = pm_tasks.read_tasks(cdir)
+    return any(t["ref"] == tid for t in tasks)
+
+
+def home_dir():
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def read_token():
+    path = os.path.join(home_dir(), *TOKEN_REL)
+    shown = slash(path)
+    fix = "issue a token in One Global Portal and save it to %s" % shown
+    try:
+        raw = read_bytes(path)
+    except OSError:
+        raise Refused("no PSA token at %s: %s" % (shown, fix))
+    try:
+        token = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise Refused("the PSA token at %s is not readable text: %s" % (shown, fix))
+    if not token:
+        raise Refused("the PSA token at %s is empty: %s" % (shown, fix))
+    if not re.match(r"^[\x21-\x7e]+$", token):  # header-safe; never echo it
+        raise Refused("the PSA token at %s is malformed (one line, no spaces): %s" % (shown, fix))
+    return token
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: it would forward the bearer token to another URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _error_field(body):
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("error"), str) and data["error"].strip():
+        return data["error"].strip()
+    return None
+
+
+def post(url, token, payload):
+    """(status, body bytes) or raises Refused for a network error. Token-free messages only."""
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"), method="POST",
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                 "Accept": "application/json", "User-Agent": "specclaw-psa"})
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=TIMEOUT) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read()
+        except Exception:
+            body = b""
+        return e.code, body
+    except urllib.error.URLError as e:
+        raise Refused("could not reach One Global Portal PSA at %s: %s"
+                      % (url, str(e.reason).replace(token, "***")))
+    except Exception as e:  # timeouts, connection resets, bad responses
+        raise Refused("could not reach One Global Portal PSA at %s: %s"
+                      % (url, (str(e) or type(e).__name__).replace(token, "***")))
+
+
+def cmd_time(a):
+    need_dir(a.dir)
+    pm_steps, pm_tasks = pm_libs()
+    hours = pm_steps.parse_hours(a.hours)
+    if hours is None or hours <= 0:
+        raise Usage("bad hours %r (use e.g. 4h, 1.5h or 30m; more than 0)" % a.hours)
+    if "\n" in a.note or "\r" in a.note or not a.note.strip():
+        raise Usage("the note must be one non-empty line")
+    note = a.note.strip()
+    if a.date is None:
+        date = datetime.date.today().isoformat()
+    else:
+        try:
+            date = datetime.datetime.strptime(a.date, "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            raise Usage("bad --date %r (use YYYY-MM-DD)" % a.date)
+    kind, change, tid, shown = parse_target(a.on)
+    psa = read_psa(a.dir)
+    if not psa or not psa["url"] or not psa["project_key"]:
+        raise Refused(NOT_LINKED)
+    if not URL_RE.match(psa["url"]) or not KEY_RE.match(psa["project_key"]):
+        raise Refused("the psa: block in %s is not valid: run specclaw-psa link again"
+                      % slash(os.path.join(a.dir, "config.yaml")))
+    if not target_exists(a.dir, kind, change, tid, pm_steps, pm_tasks):
+        raise Usage("no %s %s in %s" % (kind, shown, slash(a.dir)))
+    token = read_token()
+    target = {"kind": kind, "id": tid}
+    if change is not None:
+        target["change"] = change
+    payload = {"projectKey": psa["project_key"], "target": target,
+               "hours": int(hours) if float(hours).is_integer() else hours,
+               "date": date, "note": note, "source": "cli"}
+    url = psa["url"].rstrip("/") + "/api/psa/time"
+    status, body = post(url, token, payload)
+    if 200 <= status < 300:
+        print("logged %s on %s" % (pm_steps.fmt_hours(hours), shown))
+        return 0
+    err = _error_field(body)
+    msg = "One Global Portal PSA refused the entry: HTTP %d" % status
+    if err:
+        msg += ": " + err
+    raise Refused(msg.replace(token, "***"))
+
+
+# ---------------------------------------------------------------------------
+# check
+# ---------------------------------------------------------------------------
+
+def pm_command():
+    """argv prefix that runs specclaw-pm: by name on PATH, else the sibling plugin's bin."""
+    found = shutil.which("specclaw-pm")
+    if found:
+        if os.name == "nt" and os.path.splitext(found)[1].lower() not in (".exe", ".cmd", ".bat", ".com"):
+            return [sys.executable, found]
+        return [found]
+    if os.path.isfile(PM_BIN):
+        return [sys.executable, PM_BIN]
+    raise Usage("specclaw-pm not found on PATH or at %s: install specclaw-pm (same version)"
+                % slash(PM_BIN))
+
+
+def first_diff(a, b, path=""):
+    """The first key path where two JSON values differ, walking keys in sorted order; None if equal."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            p = "%s.%s" % (path, k) if path else k
+            if k not in a or k not in b:
+                return p
+            d = first_diff(a[k], b[k], p)
+            if d is not None:
+                return d
+        return None
+    if isinstance(a, list) and isinstance(b, list):
+        for i in range(max(len(a), len(b))):
+            p = "%s[%d]" % (path, i)
+            if i >= len(a) or i >= len(b):
+                return p
+            d = first_diff(a[i], b[i], p)
+            if d is not None:
+                return d
+        return None
+    if type(a) is not type(b) or a != b:
+        return path or "(root)"
+    return None
+
+
+def cmd_check(a):
+    need_dir(a.dir)
+    cmd = pm_command() + ["export", a.dir, "--stdout"]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        err = r.stderr.decode("utf-8", "replace").strip()
+        raise Refused("specclaw-pm export failed%s" % (": " + err if err else ""))
+    snap = os.path.join(a.dir, "sync", "snapshot.json")
+    fix = "run specclaw-pm export %s and commit it" % slash(a.dir)
+    if not os.path.isfile(snap):
+        raise Refused("%s is missing: %s" % (slash(snap), fix))
+    have = read_bytes(snap)
+    if have == r.stdout:
+        print("snapshot is current: %s" % slash(snap))
+        return 0
+    try:
+        where = first_diff(json.loads(r.stdout.decode("utf-8")), json.loads(have.decode("utf-8")))
+    except (ValueError, UnicodeDecodeError):
+        raise Refused("%s is stale (not valid JSON): %s" % (slash(snap), fix))
+    where = where or "(formatting)"
+    raise Refused("%s is stale at %s: %s" % (slash(snap), where, fix))
+
+
+# ---------------------------------------------------------------------------
+# hook
+# ---------------------------------------------------------------------------
+
+def git(cwd, *args):
+    try:
+        r = subprocess.run(["git", "-C", cwd] + list(args), stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    except OSError:
+        raise Refused("git not found")
+    if r.returncode != 0:
+        raise Refused("%s is not inside a git repository" % slash(cwd))
+    return r.stdout.decode("utf-8").strip()
+
+
+def hook_paths(d):
+    """(hook file path, repo-relative path of d)."""
+    top = git(d, "rev-parse", "--show-toplevel")
+    rel = git(d, "rev-parse", "--show-prefix").rstrip("/") or "."
+    hooks = git(top, "rev-parse", "--git-path", "hooks")
+    if not os.path.isabs(hooks):
+        hooks = os.path.join(top, hooks)
+    return os.path.join(hooks, "pre-commit"), rel
+
+
+def sh_quote(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def hook_block(rel):
+    snap = "sync/snapshot.json" if rel == "." else rel + "/sync/snapshot.json"
+    fallback = "python3 %s" % sh_quote(slash(PM_BIN))
+    return "\n".join([
+        HOOK_BEGIN,
+        "# Restages a fresh PSA snapshot when files under %s are staged. Managed by" % rel,
+        "# `specclaw-psa hook install|uninstall`; edits inside this block are overwritten.",
+        "specclaw_psa_dir=%s" % sh_quote(rel),
+        "specclaw_psa_snap=%s" % sh_quote(snap),
+        'if git diff --cached --name-only -- "$specclaw_psa_dir" | grep -qvxF "$specclaw_psa_snap"; then',
+        "  if command -v specclaw-pm >/dev/null 2>&1; then",
+        '    specclaw-pm export "$specclaw_psa_dir" >/dev/null',
+        "  else",
+        '    %s export "$specclaw_psa_dir" >/dev/null' % fallback,
+        "  fi || { echo \"specclaw-psa: specclaw-pm export failed; commit blocked\" >&2; exit 1; }",
+        '  git add -- "$specclaw_psa_snap" || exit 1',
+        "fi",
+        HOOK_END,
+    ]) + "\n"
+
+
+def strip_block(text):
+    """(text without the block, start index or None)."""
+    lines = _lines(text)
+    out, start, inside = [], None, False
+    for line in lines:
+        s = line.rstrip("\r\n")
+        if not inside and s == HOOK_BEGIN:
+            inside, start = True, len(out)
+            continue
+        if inside:
+            if s == HOOK_END:
+                inside = False
+            continue
+        out.append(line)
+    return out, start
+
+
+def cmd_hook(a):
+    need_dir(a.dir)
+    path, rel = hook_paths(a.dir)
+    exists = os.path.isfile(path)
+    text = read_bytes(path).decode("utf-8") if exists else ""
+    lines, start = strip_block(text)
+    shown = slash(path)
+    if a.action == "install":
+        block = _lines(hook_block(rel))
+        if start is not None:
+            lines[start:start] = block
+        else:
+            if not lines:
+                lines = ["#!/bin/sh\n"]
+            _nl(lines)
+            lines += block
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        new = "".join(lines)
+        if new != text:
+            write_atomic(path, new.encode("utf-8"))
+        os.chmod(path, 0o755)
+        print("installed the specclaw-psa pre-commit block in %s" % shown)
+        return 0
+    if start is None:
+        print("no specclaw-psa block in %s" % shown)
+        return 0
+    rest = "".join(lines)
+    if rest.strip() in ("", "#!/bin/sh", "#!/usr/bin/env sh"):
+        os.unlink(path)
+        print("removed %s (it held only the specclaw-psa block)" % shown)
+        return 0
+    write_atomic(path, rest.encode("utf-8"))
+    os.chmod(path, 0o755)
+    print("removed the specclaw-psa block from %s" % shown)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="specclaw-psa", description="One Global Portal PSA sync for specclaw")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("link", help="link <dir> to a PSA project")
+    s.add_argument("dir")
+    s.add_argument("--url", required=True)
+    s.add_argument("--project", required=True)
+    s.set_defaults(func=cmd_link)
+    s = sub.add_parser("time", help="log one time entry to PSA")
+    s.add_argument("dir")
+    s.add_argument("hours")
+    s.add_argument("note")
+    s.add_argument("--on", required=True)
+    s.add_argument("--date")
+    s.set_defaults(func=cmd_time)
+    s = sub.add_parser("check", help="CI: is sync/snapshot.json current?")
+    s.add_argument("dir")
+    s.set_defaults(func=cmd_check)
+    s = sub.add_parser("hook", help="install or uninstall the pre-commit snapshot hook")
+    s.add_argument("action", choices=["install", "uninstall"])
+    s.add_argument("dir")
+    s.set_defaults(func=cmd_hook)
+    return p
+
+
+def main(argv):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", newline="\n")
+    a = build_parser().parse_args(argv)
+    try:
+        return a.func(a) or 0
+    except Usage as e:
+        print("specclaw-psa: %s" % e, file=sys.stderr)
+        return 2
+    except Refused as e:
+        print("specclaw-psa: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
