@@ -84,7 +84,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 8 — Human steps: work, who-may-tick, auto rules
 
-- [ ] `T10` — `steps start/block/tick/log/sync`, per-project who-may-tick rule, auto rules from state.json, tests (AC-18 log part, AC-19, AC-20)
+- [x] `T10` — `steps start/block/tick/log/sync`, per-project who-may-tick rule, auto rules from state.json, tests (AC-18 log part, AC-19, AC-20)
   - Files: plugins/specclaw-pm/lib/pm_steps.py, plugins/specclaw-pm/tests/run-steps-tests.sh, plugins/specclaw-pm/bin/specclaw-pm
   - Estimate: medium
   - Kind: backend

@@ -144,6 +144,170 @@ check "AC-18 show prints 7 step lines then 1/6 done (H5 skipped excluded)" \
 pm steps show "$SC" 999-missing 2>/dev/null; r=$?
 check "show of a change with no steps file exits 2" '[ "$r" = 2 ]'
 
+
+# --- T10: start, block, tick, log (AC-18, FR-28), who-may-tick (AC-19), sync (AC-20) ---
+cp "$SC/config.yaml" "$TMP/cfg0"
+LIB="$(cd "$(dirname "$BIN")/../lib" && pwd)"
+
+# start / block / tick set the marker, append by: after auto:, and change only the target line
+cp "$SF" "$TMP/before"
+pm steps tick "$SC" 101-bounded H2 --who @pm; r=$?
+check "AC-18 tick marks H2 [x], by: @pm after auto:, other lines unchanged" \
+  '[ "$r" = 0 ] && [ "$(sed -n 6p "$SF")" = "- [x] \`H2\` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done · by: @pm" ] && [ "$(others "$SF" 6)" = "$(others "$TMP/before" 6)" ]'
+cp "$SF" "$TMP/before"
+pm steps start "$SC" 101-bounded H6 --who @sam; r1=$?
+pm steps block "$SC" 101-bounded H7 --who @dev; r2=$?
+check "AC-18 start marks [~] and block marks [!], each with by:" \
+  '[ "$r1$r2" = 00 ] && [ "$(sed -n 10p "$SF")" = "- [~] \`H6\` smoke-test · @sam · Estimate: 1.5h · Actual: 0h · by: @sam" ] && [ "$(sed -n 11p "$SF")" = "- [!] \`H7\` documentation · @dev · Estimate: — · Actual: 0h · by: @dev" ] && [ "$(others "$SF" 10 | awk "NR != 10")" = "$(others "$TMP/before" 10 | awk "NR != 10")" ]'
+cp "$SF" "$TMP/before"
+pm steps tick "$SC" 101-bounded H5 --who @devops 2>/dev/null; r1=$?
+pm steps tick "$SC" 101-bounded H4 2>/dev/null; r2=$?
+pm steps start "$SC" 101-bounded H4 --who bob 2>/dev/null; r3=$?
+pm steps block "$SC" 101-bounded H99 --who @x 2>/dev/null; r4=$?
+check "AC-18 tick of a skipped step, missing --who, bad --who, unknown step exit 2; byte-identical" \
+  '[ "$r1$r2$r3$r4" = 2222 ] && cmp -s "$TMP/before" "$SF"'
+
+# AC-18 log: three logs on H1 sum into Actual; logs on another step do not count
+pm steps log "$SC" 101-bounded H1 1h "kick-off" --who @ana --date 2026-12-01; r1=$?
+pm steps log "$SC" 101-bounded H1 30m "follow-up" --who @ana --date 2026-12-02; r2=$?
+pm steps log "$SC" 101-bounded H1 "1.5 h" "review notes" --who @ana --date 2026-12-03; r3=$?
+pm steps log "$SC" 101-bounded H6 2h "smoke run" --who @sam --date 2026-12-03; r4=$?
+check "AC-18 three logs on H1 (1h, 30m, 1.5 h) make Actual 3h; H6 log is 2h on its own" \
+  '[ "$r1$r2$r3$r4" = 0000 ] && [ "$(sed -n 5p "$SF")" = "- [x] \`H1\` requirements-gathering · @ana · Estimate: 3h · Actual: 3h" ] && grep -q "^- \[~\] \`H6\` smoke-test · @sam · Estimate: 1.5h · Actual: 2h · by: @sam$" "$SF"'
+check "AC-18 log lines appended under ## Log in the FR-28 shape" \
+  '[ "$(sed -n "/^## Log$/,\$p" "$SF" | grep -c "^- ")" = 4 ] && grep -qxF -- "- 2026-12-03 · @ana · 1.5h · H1 review notes" "$SF" && grep -qxF -- "- 2026-12-02 · @ana · 0.5h · H1 follow-up" "$SF" && [ "$(tail -n 1 "$SF")" = "- 2026-12-03 · @sam · 2h · H6 smoke run" ]'
+pm steps show "$SC" 101-bounded > "$TMP/show"
+check "show still ends with done/total (H1, H2 done of 6)" '[ "$(tail -n 1 "$TMP/show")" = "2/6 done" ]'
+cp "$SF" "$TMP/before"
+ok=1
+for h in lots 0h -1h "2 days" ""; do
+  pm steps log "$SC" 101-bounded H1 "$h" "x" --who @ana --date 2026-12-04 2>/dev/null; [ $? = 2 ] || { ok=0; echo "  not 2: hours '$h'"; }
+done
+for d in 2026-13-01 yesterday 2026-2-1; do
+  pm steps log "$SC" 101-bounded H1 1h "x" --who @ana --date "$d" 2>/dev/null; [ $? = 2 ] || { ok=0; echo "  not 2: date $d"; }
+done
+pm steps log "$SC" 101-bounded H1 1h "x" 2>/dev/null; [ $? = 2 ] || ok=0
+check "AC-18 log with bad hours, bad date or no --who exits 2; file byte-identical" \
+  '[ "$ok" = 1 ] && cmp -s "$TMP/before" "$SF"'
+
+# AC-19 who may tick: owner / listed / any (separate config fixtures)
+steps_cfg() {  # $1 tick rule, $2 allowed value
+  cat > "$SC/config.yaml" <<EOF
+pm:
+  steps:
+    tick: $1
+    allowed: $2
+    roles:
+      qa: "@qa-lead"
+EOF
+}
+steps_cfg owner '[]'
+cp "$SF" "$TMP/before"
+pm steps tick "$SC" 101-bounded H4 --who @bob 2>"$TMP/err"; r1=$?
+pm steps log "$SC" 101-bounded H4 1h "x" --who @bob --date 2026-12-04 2>/dev/null; r2=$?
+pm steps start "$SC" 101-bounded H4 --who @bob 2>/dev/null; r3=$?
+check "AC-19 tick: owner — another --who exits 1 naming the rule; tick/log/start byte-identical" \
+  '[ "$r1$r2$r3" = 111 ] && grep -q "pm.steps.tick is owner: H4 belongs to @qa-lead" "$TMP/err" && cmp -s "$TMP/before" "$SF"'
+pm steps tick "$SC" 101-bounded H4 --who @qa-lead; r1=$?
+pm steps tick "$SC" 103-nosize H2 --who @anyone; r2=$?
+check "AC-19 tick: owner — the owner succeeds; a step with owner — accepts anyone" \
+  '[ "$r1$r2" = 00 ] && grep -q "^- \[x\] \`H4\` qa · @qa-lead .* · by: @qa-lead$" "$SF" && grep -q "^- \[x\] \`H2\` contract-check · — .* · by: @anyone$" "$SC/steps/103-nosize.md"'
+steps_cfg listed '["@lead"]'
+cp "$SF" "$TMP/before"
+pm steps start "$SC" 101-bounded H3 --who @random 2>"$TMP/err"; r1=$?
+check "AC-19 tick: listed — a handle not listed and not owner exits 1, byte-identical" \
+  '[ "$r1" = 1 ] && grep -q "pm.steps.tick is listed" "$TMP/err" && cmp -s "$TMP/before" "$SF"'
+pm steps start "$SC" 101-bounded H3 --who @lead; r1=$?
+pm steps tick "$SC" 101-bounded H7 --who @dev; r2=$?
+check "AC-19 tick: listed — @lead (allowed) and the owner succeed" \
+  '[ "$r1$r2" = 00 ] && grep -q "^- \[~\] \`H3\` peer-review .* · by: @lead$" "$SF" && grep -q "^- \[x\] \`H7\` documentation .* · by: @dev$" "$SF"'
+steps_cfg any '[]'
+pm steps block "$SC" 101-bounded H6 --who @random; r1=$?
+pm steps log "$SC" 101-bounded H4 15m "x" --who @someone-else --date 2026-12-04; r2=$?
+check "AC-19 tick: any — everyone succeeds" '[ "$r1$r2" = 00 ] && grep -q "^- \[!\] \`H6\` smoke-test .* · by: @random$" "$SF"'
+
+# shipped template block parses: roles {} and allowed [] are empty
+cat > "$SC/config.yaml" <<'EOF'
+pm:
+  steps:
+    tick: any
+    allowed: []
+    roles: {}
+    profiles:
+      spike: [requirements-gathering, code-review]
+EOF
+got="$(python3 -B - "$LIB" "$SC" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import pm_steps
+c = pm_steps.read_steps_config(sys.argv[2])
+print(c["tick"], c["allowed"], c["roles"], c["profiles"])
+PY
+)"
+check "shipped template pm.steps block parses (allowed [] and roles {} empty)" \
+  '[ "$got" = "any [] {} {'"'"'spike'"'"': ['"'"'requirements-gathering'"'"', '"'"'code-review'"'"']}" ]'
+cp "$TMP/cfg0" "$SC/config.yaml"
+
+# AC-20 sync: tasks done → planning, verify passed → code-review, pr raised/merged → peer-review
+mkdir -p "$SC/changes/104-sync"
+ST="$SC/changes/104-sync/state.json"
+pm steps init "$SC" 104-sync --profile architectural >/dev/null
+Y="$SC/steps/104-sync.md"   # H3 planning, H5 peer-review, H6 code-review
+cp "$Y" "$TMP/before"
+out="$(pm steps sync "$SC" 104-sync)"; r=$?
+check "AC-20 missing state.json: nothing to sync, byte-identical" \
+  '[ "$r" = 0 ] && [ "$out" = "nothing to sync" ] && cmp -s "$TMP/before" "$Y"'
+echo '{"phase":"tasks","phases":{"proposal":{"status":"approved"},"tasks":{"status":"done"}}}' > "$ST"
+out="$(pm steps sync "$SC" 104-sync)"; r=$?
+check "AC-20 tasks done ticks planning (H3) only" \
+  '[ "$r" = 0 ] && [ "$out" = "synced: H3 → done" ] && grep -qxF -- "- [x] \`H3\` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done" "$Y" && [ "$(others "$Y" 7)" = "$(others "$TMP/before" 7)" ]'
+echo '{"phase":"verify","phases":{"tasks":{"status":"done"},"build":{"status":"done"},"verify":{"status":"passed","verdict":"PASS"}}}' > "$ST"
+out="$(pm steps sync "$SC" 104-sync)"
+check "AC-20 verify passed ticks code-review (H6)" \
+  '[ "$out" = "synced: H6 → done" ] && grep -q "^- \[x\] \`H6\` code-review .* · auto: verify passed$" "$Y"'
+out="$(pm steps sync "$SC" 104-sync)"
+check "AC-20 a second sync on the same state is a no-op" '[ "$out" = "nothing to sync" ]'
+echo '{"phase":"pr","phases":{"tasks":{"status":"done"},"verify":{"status":"passed"},"pr":{"status":"raised"}}}' > "$ST"
+out="$(pm steps sync "$SC" 104-sync)"
+check "AC-20 pr raised moves peer-review (H5) to doing" \
+  '[ "$out" = "synced: H5 → doing" ] && grep -q "^- \[~\] \`H5\` peer-review .* · auto: pr$" "$Y"'
+echo '{"phase":"pr","phases":{"tasks":{"status":"done"},"verify":{"status":"passed"},"pr":{"status":"merged"}}}' > "$ST"
+out="$(pm steps sync "$SC" 104-sync)"
+check "AC-20 pr merged moves peer-review (H5) to done" \
+  '[ "$out" = "synced: H5 → done" ] && grep -q "^- \[x\] \`H5\` peer-review .* · auto: pr$" "$Y"'
+cp "$Y" "$TMP/before"
+echo '{"phase":"tasks","phases":{"tasks":{"status":"in_progress"}}}' > "$ST"
+out="$(pm steps sync "$SC" 104-sync)"
+check "AC-20 state back at an earlier phase never un-ticks (byte-identical)" \
+  '[ "$out" = "nothing to sync" ] && cmp -s "$TMP/before" "$Y"'
+
+# AC-20 a person-set step (by:) and a blocked step are left alone; archived ticks the rest
+mkdir -p "$SC/changes/105-manual"
+pm steps init "$SC" 105-manual --profile bounded >/dev/null
+M="$SC/steps/105-manual.md"   # H2 planning, H3 peer-review
+pm steps start "$SC" 105-manual H2 --who @pm
+echo '{"phase":"archived","phases":{"tasks":{"status":"done"},"pr":{"status":"raised"},"archived":{"status":"done"}}}' > "$SC/changes/105-manual/state.json"
+pm steps block "$SC" 105-manual H3 --who @dev
+cp "$M" "$TMP/before"
+out="$(pm steps sync "$SC" 105-manual)"
+check "AC-20 manual [~] with by: and a blocked step stay unchanged after sync" \
+  '[ "$out" = "nothing to sync" ] && cmp -s "$TMP/before" "$M" && grep -qxF -- "- [~] \`H2\` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done · by: @pm" "$M"'
+pm steps set "$SC" 105-manual H3 status todo
+sed -i 's/ · by: @dev$//' "$M"
+out="$(pm steps sync "$SC" 105-manual)"
+check "AC-20 archived change: peer-review without by: goes to done" \
+  '[ "$out" = "synced: H3 → done" ] && grep -q "^- \[x\] \`H3\` peer-review .* · auto: pr$" "$M"'
+got="$(python3 -B - "$LIB" "$SC" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import pm_steps
+print(pm_steps.sync(sys.argv[2], "105-manual"), pm_steps.sync(sys.argv[2], "999-missing"))
+PY
+)"
+check "sync() function returns False when nothing changed or no steps file" '[ "$got" = "False False" ]'
+pm steps sync "$SC" 999-missing 2>/dev/null; r=$?
+check "steps sync of a change with no steps file exits 2" '[ "$r" = 2 ]'
+
 # --- T10/T11 tests are appended below ---
 
 echo "PASS $PASS / FAIL $FAIL"

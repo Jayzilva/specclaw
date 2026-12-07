@@ -153,7 +153,8 @@ pm/declined                                 changes whose "plan PM tasks?" answe
 - **FR-25** `.specclaw/steps/<change>.md` holds one checklist per change: `# Steps: <change>`,
   `**Profile:** <name>`, then one line per step
   `- [ ] \`H1\` <step> · <@owner or —> · Estimate: <h or —> · Actual: <h>` with an optional trailing
-  `· auto: <rule>` or `· skipped: <reason>`, then `## Log`. Markers: `[ ]` todo, `[~]` doing, `[!]`
+  `· auto: <rule>`, `· by: @h` (a person set the marker; auto rules then leave the step alone) and
+  `· skipped: <reason>`, in that order, then `## Log`. Markers: `[ ]` todo, `[~]` doing, `[!]`
   blocked, `[x]` done, `[-]` skipped. Step ids `H<n>` are per change and never reused.
 - **FR-26** Catalogue (built in, each with a default role): `requirements-gathering` (@ba),
   `requirements-engineering` (@ba), `planning` (@pm), `design-review` (@lead), `peer-review` (@dev),

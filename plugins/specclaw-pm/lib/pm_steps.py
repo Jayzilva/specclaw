@@ -5,6 +5,7 @@ own classes right after import so its main() maps them to exit 2 and exit 1.
 
 Layout: catalogue, config, file model (parse/render lines), commands.
 """
+import datetime
 import json
 import os
 import re
@@ -209,7 +210,8 @@ MARKERS = {"todo": " ", "doing": "~", "blocked": "!", "done": "x", "skipped": "-
 STATUS_OF = {v: k for k, v in MARKERS.items()}
 STEP_RE = re.compile(
     r"^- \[([ ~!x-])\] `H(\d+)` (\S+) · (.+?) · Estimate: (.+?) · Actual: (.+?)"
-    r"(?: · auto: (.+?))?(?: · skipped: (.+))?$")
+    r"(?: · auto: (.+?))?(?: · by: (@[A-Za-z0-9._-]+))?(?: · skipped: (.+))?$")
+LOG_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) · (@[A-Za-z0-9._-]+) · (.+?) · H(\d+)(?: (.*))?$")
 
 
 def steps_path(specclaw_dir, change):
@@ -230,7 +232,7 @@ def parse_step(line):
         return None
     return {"status": STATUS_OF[m.group(1)], "n": int(m.group(2)), "name": m.group(3),
             "owner": m.group(4), "estimate": m.group(5), "actual": m.group(6),
-            "auto": m.group(7), "skipped": m.group(8)}
+            "auto": m.group(7), "by": m.group(8), "skipped": m.group(9)}
 
 
 def render_step(s):
@@ -239,6 +241,8 @@ def render_step(s):
         s["actual"] or "0h")
     if s.get("auto"):
         line += " · auto: " + s["auto"]
+    if s.get("by"):
+        line += " · by: " + s["by"]
     if s.get("skipped"):
         line += " · skipped: " + s["skipped"]
     return line
@@ -247,7 +251,7 @@ def render_step(s):
 def new_step(cfg, n, name, owner=None, estimate=None):
     return {"status": "todo", "n": n, "name": name, "owner": owner or role_for(cfg, name),
             "estimate": estimate or DASH, "actual": "0h", "auto": AUTO_RULES.get(name),
-            "skipped": None}
+            "by": None, "skipped": None}
 
 
 def render_file(change, profile, steps):
@@ -426,6 +430,197 @@ def cmd_show(a):
     print("%d/%d done" % (done, total))
 
 
+# --- T10: start, block, tick, log (FR-28, FR-29) and sync (FR-30) ---------------
+
+def who_arg(s):
+    s = (s or "").strip()
+    if not HANDLE_RE.match(s):
+        _usage("bad --who %r (use @handle)" % s)
+    return s
+
+
+def check_who(cfg, step, who):
+    """FR-29: raise Refused naming the rule when `who` may not change `step`."""
+    rule = cfg.get("tick") or "any"
+    owner = step["owner"]
+    if rule == "any" or owner == who:
+        return
+    if rule == "owner":
+        if owner == DASH:
+            return
+        raise Refused("pm.steps.tick is owner: H%d belongs to %s" % (step["n"], owner))
+    if rule == "listed":
+        if who in cfg.get("allowed", []):
+            return
+        raise Refused("pm.steps.tick is listed: %s is not H%d's owner (%s) or in pm.steps.allowed"
+                      % (who, step["n"], owner))
+    raise Refused("pm.steps.tick is %r (unknown rule; use any, owner or listed)" % rule)
+
+
+def _mark(a, status):
+    who = who_arg(a.who)
+    path, lines, steps = load(a.dir, a.change)
+    i, s = find_step(steps, a.step)
+    if s["status"] == "skipped":
+        _usage("H%d is skipped (unskip with: steps set %s %s H%d status todo)"
+               % (s["n"], a.dir, a.change, s["n"]))
+    check_who(read_steps_config(a.dir), s, who)
+    save_line(path, lines, i, dict(s, status=status, by=who))
+
+
+def cmd_start(a):
+    _mark(a, "doing")
+
+
+def cmd_block(a):
+    _mark(a, "blocked")
+
+
+def cmd_tick(a):
+    _mark(a, "done")
+
+
+def _log_index(lines):
+    for i, l in enumerate(lines):
+        if l.strip() == "## Log":
+            return i
+    return None
+
+
+def step_log_hours(lines, n):
+    """Sum of valid log lines for step H<n> (None when there are none)."""
+    li = _log_index(lines)
+    if li is None:
+        return None
+    total, seen = 0.0, False
+    for l in lines[li + 1:]:
+        m = LOG_RE.match(l)
+        if not m or int(m.group(4)) != n:
+            continue
+        h = parse_hours(m.group(3))
+        if h is None:
+            continue
+        total += h
+        seen = True
+    return round(total, 2) if seen else None
+
+
+def cmd_log(a):
+    who = who_arg(a.who)
+    h = parse_hours(a.hours)
+    if h is None or h <= 0:
+        _usage("bad hours %r (use forms like 2h, 1.5 h, 45m, 45 min)" % a.hours)
+    note = one_line(a.note or "", "note")
+    if a.date is None:
+        day = datetime.date.today().isoformat()
+    else:
+        day = (a.date or "").strip()
+        try:
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+                raise ValueError(day)
+            datetime.date.fromisoformat(day)
+        except ValueError:
+            _usage("bad date %r (use YYYY-MM-DD)" % a.date)
+    path, lines, steps = load(a.dir, a.change)
+    i, s = find_step(steps, a.step)
+    check_who(read_steps_config(a.dir), s, who)
+    entry = "- %s · %s · %s · H%d" % (day, who, fmt_hours(h), s["n"]) + (" " + note if note else "")
+    lines = list(lines)
+    li = _log_index(lines)
+    if li is None:
+        while lines and lines[-1] == "":
+            lines.pop()
+        lines += ["", "## Log"]
+        li = len(lines) - 1
+    end = len(lines)
+    while end > li + 1 and lines[end - 1] == "":
+        end -= 1
+    lines = lines[:end] + [entry] + [""]
+    total = step_log_hours(lines, s["n"]) or 0.0
+    lines[i] = render_step(dict(s, actual=fmt_hours(total)))
+    write_atomic(path, "\n".join(lines))
+
+
+RANK = {"todo": 0, "doing": 1, "done": 2}
+
+
+def _read_state(specclaw_dir, change):
+    cdir = change_dir(specclaw_dir, change)
+    if not cdir:
+        return None
+    try:
+        st = json.loads(read_text(os.path.join(cdir, "state.json")))
+    except (OSError, ValueError):
+        return None
+    return st if isinstance(st, dict) else None
+
+
+def auto_target(rule, state):
+    """Status an auto rule asks for from state.json, or None."""
+    ph = state.get("phases") if isinstance(state.get("phases"), dict) else {}
+
+    def st(k):
+        v = ph.get(k)
+        return v if isinstance(v, dict) else ({} if v is None else {"status": v})
+
+    archived = state.get("phase") == "archived" or "archived" in ph
+    if rule == "tasks done":
+        if st("tasks").get("status") == "done" or archived or any(
+                k in ph for k in ("build", "verify", "pr")):
+            return "done"
+    elif rule == "verify passed":
+        v = st("verify")
+        if v.get("status") == "passed" or v.get("verdict") == "PASS" or archived:
+            return "done"
+    elif rule == "pr":
+        if archived or st("pr").get("status") == "merged":
+            return "done"
+        if "pr" in ph:
+            return "doing"
+    return None
+
+
+def sync_moves(specclaw_dir, change):
+    """Apply FR-30 auto rules forward only; return [(H<n>, status)] moved ([] = none).
+
+    A missing steps file or state.json changes nothing. Steps without `auto:`, with `by:` (a person
+    set the marker), skipped or blocked are never touched.
+    """
+    path = steps_path(specclaw_dir, change)
+    if not CHANGE_RE.match(change or "") or not os.path.isfile(path):
+        return []
+    state = _read_state(specclaw_dir, change)
+    if state is None:
+        return []
+    lines = read_text(path).split("\n")
+    moved = []
+    for i, l in enumerate(lines):
+        s = parse_step(l)
+        if not s or not s["auto"] or s["by"] or s["status"] not in RANK:
+            continue
+        want = auto_target(s["auto"], state)
+        if want and RANK[want] > RANK[s["status"]]:
+            lines[i] = render_step(dict(s, status=want))
+            moved.append(("H%d" % s["n"], want))
+    if moved:
+        write_atomic(path, "\n".join(lines))
+    return moved
+
+
+def sync(specclaw_dir, change):
+    """FR-30 for the board (T11): True when the steps file changed."""
+    return bool(sync_moves(specclaw_dir, change))
+
+
+def cmd_sync(a):
+    load(a.dir, a.change)
+    moved = sync_moves(a.dir, a.change)
+    if moved:
+        print("synced: " + ", ".join("%s → %s" % m for m in moved))
+    else:
+        print("nothing to sync")
+
+
 # ---------------------------------------------------------------------------
 # argparse registration, called by the bin's COMMANDS["steps"]
 # ---------------------------------------------------------------------------
@@ -474,5 +669,41 @@ def add_show(sub):
     p.set_defaults(func=cmd_show)
 
 
-ADDERS = [add_init, add_add, add_skip, add_set, add_show]
-GROUP_HELP = "human steps: init, add, skip, set, show"
+def _add_mark(name, func, help_):
+    def adder(sub):
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("dir")
+        p.add_argument("change")
+        p.add_argument("step")
+        p.add_argument("--who", required=True)
+        p.set_defaults(func=func)
+    return adder
+
+
+add_start = _add_mark("start", cmd_start, "mark a step doing [~]")
+add_block = _add_mark("block", cmd_block, "mark a step blocked [!]")
+add_tick = _add_mark("tick", cmd_tick, "mark a step done [x]")
+
+
+def add_log(sub):
+    p = sub.add_parser("log", help="log hours on a step and rewrite its Actual")
+    p.add_argument("dir")
+    p.add_argument("change")
+    p.add_argument("step")
+    p.add_argument("hours")
+    p.add_argument("note", nargs="?", default="")
+    p.add_argument("--who", required=True)
+    p.add_argument("--date")
+    p.set_defaults(func=cmd_log)
+
+
+def add_sync(sub):
+    p = sub.add_parser("sync", help="apply auto rules from state.json (forward only)")
+    p.add_argument("dir")
+    p.add_argument("change")
+    p.set_defaults(func=cmd_sync)
+
+
+ADDERS = [add_init, add_add, add_skip, add_set, add_show, add_start, add_block, add_tick, add_log,
+          add_sync]
+GROUP_HELP = "human steps: init, add, skip, set, show, start, block, tick, log, sync"
