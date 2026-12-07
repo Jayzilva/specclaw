@@ -73,7 +73,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 7 — Registration and version
 
-- [ ] `T7` — Marketplaces, split and codex lists, CI suites, `psa` feature in plugins.sh plus session-start hint, version_files, 0.9.19 everywhere (AC-13)
+- [x] `T7` — Marketplaces, split and codex lists, CI suites, `psa` feature in plugins.sh plus session-start hint, version_files, 0.9.19 everywhere (AC-13)
   - Files: .claude-plugin/marketplace.json, .agents/plugins/marketplace.json, plugins/specclaw/tests/run-plugin-split-tests.sh, plugins/specclaw/tests/run-codex-plugin-tests.sh, .github/workflows/ci.yml, plugins/specclaw/lib/plugins.sh, plugins/specclaw/hooks/session-start, .specclaw/config.yaml
   - Estimate: small
   - Kind: config
