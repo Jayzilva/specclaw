@@ -1,0 +1,107 @@
+# specclaw-pm
+
+A planning layer for specclaw. specclaw tracks code changes; a real project plan also holds work with
+no code to build or verify: spikes, knowledge transfer, meetings, release planning, customer releases
+and support. specclaw-pm tracks that work next to the changes, on one board, so a team can plan
+without Jira and every hour has somewhere to land.
+
+```
+Release   .specclaw/releases/<version>/release.md
+ ├─ Item  .specclaw/items/I-NNN-<type>-<slug>/item.md      non-dev work, own counter
+ └─ Change .specclaw/changes/NNN-<slug>/                   dev work, unchanged
+```
+
+## Install
+
+Add it from the same marketplace as specclaw. It needs `python3` (standard library only). Core
+specclaw works the same without it; with it, `/specclaw:plan` asks once per change whether to plan
+PM tasks too.
+
+## Skills
+
+| Skill | Use |
+|---|---|
+| `/specclaw-pm:plan [<change>]` | suggest and create the non-dev items a change or project needs |
+| `/specclaw-pm:item` | create, update, log hours, close or drop one item |
+| `/specclaw-pm:release` | plan a release, edit scope, go/no-go, notes |
+| `/specclaw-pm:board` | regenerate and show the board |
+
+## Item types and their done check
+
+| Type | Body | Done when |
+|---|---|---|
+| `spike` | Question, Timebox, Options, Findings, Decision | a Decision is written |
+| `kt` | From / To, Topics, Sessions, Material, Checklist | `Signed off:` is filled |
+| `meeting` | Cadence, Attendees, Agenda, Decisions, Actions | always (a series closes when it ends) |
+| `release-plan` | Scope, Dates, Risks, Go / no-go | `Approved:` is filled |
+| `customer-release` | Release, UAT, Deploy record, Notes | `Client accepted:` is filled |
+| `support` | Report, Resolution | a Resolution is written |
+| `other` | Goal, Outcome | an Outcome is written |
+
+`specclaw-pm item close --force "<reason>"` closes without evidence and logs the reason.
+
+## Meeting modes
+
+| Mode | Tracking |
+|---|---|
+| `series` | one item per recurring meeting; each occurrence is an hours line |
+| `occurrence` | one item per meeting, with agenda, decisions and actions |
+| `series+client` | a series item; `item occur` adds linked items for client-facing occurrences |
+| `capacity` | no items; a reserved share per person (`--capacity 10%`) on the board |
+
+## Billable
+
+Per item, `Billable: yes|no`. When not given, it comes from `config.yaml`:
+
+```yaml
+pm:
+  billable_default: yes
+  billable:
+    kt: no
+    meeting: no
+  meetings:
+    mode: series
+```
+
+The value is copied onto the item when it is created, so changing config never re-bills old items.
+
+## Hours
+
+Each item has `Estimate: 4h · Actual: 3h`, the plan-line format One Global Portal PSA already parses.
+`Actual` is the sum of the `## Log` lines, written by `specclaw-pm item log`:
+
+```
+- 2026-12-08 · @dev-a · 1.5h · session 1
+```
+
+Hours accept `2h`, `1.5 h`, `45m`, `45 min`.
+
+## Generated files
+
+Never edit these by hand; they are rebuilt from `item.md`, `release.md` and each change's `state.json`.
+
+| File | Contents |
+|---|---|
+| `.specclaw/releases.json` | `{ releases: [{ version, target, changes, status, billingMilestone, items }] }`. The first three keys keep the shape PSA reads today |
+| `.specclaw/releases/<v>/release-notes.md` | scoped change titles and done client-visible items; no hours or money |
+| `.specclaw/BOARD.md` | one table per release, changes and items in To do / Doing / Blocked / Done, capacity and totals lines. Written inside `.git` on change branches, like `STATUS.md` |
+
+`specclaw-pm board .specclaw --json` prints the board for tools and writes no file.
+
+## CLI
+
+```
+specclaw-pm next .specclaw
+specclaw-pm item new|set|log|close|drop|occur|show|list .specclaw ...
+specclaw-pm release new|add|remove|status|notes .specclaw <version> ...
+specclaw-pm releases-json .specclaw [--import]
+specclaw-pm board .specclaw [--json]
+specclaw-pm ask .specclaw <change>
+specclaw-pm decline .specclaw <change>
+```
+
+Exit codes: 0 ok, 1 refused (done check, release gate), 2 usage or validation error.
+
+## Tests
+
+`bash plugins/specclaw-pm/tests/run-pm-tests.sh`, offline, in a temp repo.

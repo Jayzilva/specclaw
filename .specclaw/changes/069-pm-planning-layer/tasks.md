@@ -54,7 +54,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 5 — Skills, docs, manifests
 
-- [ ] `T5` — Skills plan/item/release/board, README, Claude and Codex manifests (FR-18, FR-21, FR-22)
+- [x] `T5` — Skills plan/item/release/board, README, Claude and Codex manifests (FR-18, FR-21, FR-22)
   - Files: plugins/specclaw-pm/skills/plan/SKILL.md, plugins/specclaw-pm/skills/item/SKILL.md, plugins/specclaw-pm/skills/release/SKILL.md, plugins/specclaw-pm/skills/board/SKILL.md, plugins/specclaw-pm/README.md, plugins/specclaw-pm/.claude-plugin/plugin.json, plugins/specclaw-pm/.codex-plugin/plugin.json
   - Estimate: medium
   - Kind: docs
@@ -64,7 +64,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 6 — Core integration
 
-- [ ] `T6` — Core: guarded "plan PM tasks too?" step in full plan reference and lean plan skill, `pm` feature in lib/plugins.sh, session-start hint, `pm:` config block, context.md line (AC-14)
+- [x] `T6` — Core: guarded "plan PM tasks too?" step in full plan reference and lean plan skill, `pm` feature in lib/plugins.sh, session-start hint, `pm:` config block, context.md line (AC-14)
   - Files: plugins/specclaw/references/full/plan.md, plugins/specclaw/skills/plan/SKILL.md, plugins/specclaw/lib/plugins.sh, plugins/specclaw/hooks/session-start, plugins/specclaw/templates/config.yaml, .specclaw/context.md
   - Estimate: small
   - Kind: config
