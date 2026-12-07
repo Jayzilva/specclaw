@@ -94,6 +94,17 @@
       },
       "homepage": "https://github.com/chan4lk/specclaw",
       "license": "MIT"
+    },
+    {
+      "name": "specclaw-psa",
+      "source": "./plugins/specclaw-psa",
+      "version": "0.9.18",
+      "description": "One Global Portal PSA sync for specclaw: the repo's .specclaw files feed the PSA board through a snapshot, time goes to PSA, and ORBIT writes back by commit.",
+      "author": {
+        "name": "Chandima Ranaweera"
+      },
+      "homepage": "https://github.com/chan4lk/specclaw",
+      "license": "MIT"
     }
   ]
 }

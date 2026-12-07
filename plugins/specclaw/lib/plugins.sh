@@ -13,6 +13,7 @@ plugin_feature() {
     bf)     echo "specclaw-bf-status|specclaw-bf|brownfield analysis maps an existing codebase before you change it" ;;
     extras) echo "specclaw-party|specclaw-extras|the review panel and automation" ;;
     pm)     echo "specclaw-pm|specclaw-pm|plan non-dev work (spikes, KT, meetings, releases) beside changes on one board" ;;
+    psa)    echo "specclaw-psa|specclaw-psa|sync the board and time with One Global Portal PSA" ;;
     dash)   echo "|specclaw-dash|a /dash pane shows builds, review rounds, lessons and token use in one place" ;;
     *) return 1 ;;
   esac

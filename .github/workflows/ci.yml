@@ -157,6 +157,12 @@ jobs:
         run: bash plugins/specclaw-pm/tests/run-pm-tests.sh
       - name: Run specclaw-pm steps tests
         run: bash plugins/specclaw-pm/tests/run-steps-tests.sh
+      - name: Run specclaw-pm export tests
+        run: bash plugins/specclaw-pm/tests/run-export-tests.sh
+      - name: Run specclaw-pm apply tests
+        run: bash plugins/specclaw-pm/tests/run-apply-tests.sh
+      - name: Run specclaw-psa tests
+        run: bash plugins/specclaw-psa/tests/run-psa-tests.sh
       - name: Lint skill descriptions (no new offences)
         run: bash plugins/specclaw/tests/run-description-lint-tests.sh
 

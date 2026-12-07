@@ -52,6 +52,13 @@
         "source": "local",
         "path": "./plugins/specclaw-pm"
       }
+    },
+    {
+      "name": "specclaw-psa",
+      "source": {
+        "source": "local",
+        "path": "./plugins/specclaw-psa"
+      }
     }
   ]
 }
