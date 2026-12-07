@@ -1,6 +1,6 @@
 {
   "name": "specclaw-psa",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "description": "One Global Portal PSA sync for specclaw: the repo's .specclaw files feed the PSA board through a snapshot, time goes to PSA, and ORBIT writes back by commit.",
   "author": {
     "name": "Chandima Ranaweera",
