@@ -23,7 +23,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 2 — Apply engine
 
-- [ ] `T2` — `lib/pm_apply.py` staging engine, `specclaw-pm apply` with `--dry-run`, ops item.*, step.*, release.add/remove; tests (AC-4, AC-5, AC-6)
+- [x] `T2` — `lib/pm_apply.py` staging engine, `specclaw-pm apply` with `--dry-run`, ops item.*, step.*, release.add/remove; tests (AC-4, AC-5, AC-6)
   - Files: plugins/specclaw-pm/lib/pm_apply.py, plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-apply-tests.sh
   - Estimate: large
   - Kind: backend

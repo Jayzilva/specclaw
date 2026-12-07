@@ -24,6 +24,7 @@
 #   specclaw-pm release notes <dir> <version>              write releases/<v>/release-notes.md
 #   specclaw-pm releases-json <dir> [--import]             regenerate <dir>/releases.json
 #   specclaw-pm export <dir> [--stdout]                   write <dir>/sync/snapshot.json (PSA snapshot)
+#   specclaw-pm apply <dir> <ops.json> [--dry-run]        run a bounded op batch, all or nothing
 #   specclaw-pm board <dir> [--json]                       write BOARD.md (git-path copy off integration
 #                                                         branches) or print JSON, no file
 # Exit: 0 ok, 1 refused, 2 usage or validation error.
@@ -40,6 +41,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import pm_steps  # noqa: E402  human steps (FR-25..FR-30)
 import pm_export  # noqa: E402  PSA snapshot (change 070, FR-1..FR-3)
+import pm_apply  # noqa: E402  bounded op batches (change 070, FR-4..FR-8)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 TEMPLATES = os.path.normpath(os.path.join(HERE, "..", "templates"))
@@ -54,6 +56,7 @@ class Refused(Exception):
 
 
 pm_steps.Usage, pm_steps.Refused = Usage, Refused  # one exit-code mapping in main()
+pm_apply.Usage, pm_apply.Refused = Usage, Refused
 
 
 # ---------------------------------------------------------------------------
@@ -1398,6 +1401,36 @@ def cmd_export(a):
     return 0
 
 
+def _write_snapshot(specclaw_dir):
+    """apply's export hook: regenerate <dir>/sync/snapshot.json silently."""
+    text = pm_export.dumps(pm_export.build_snapshot(specclaw_dir, export_readers()))
+    write_atomic(os.path.join(specclaw_dir, "sync", "snapshot.json"), text)
+
+
+def apply_handlers():
+    """The existing command functions pm_apply calls (it never imports the bin)."""
+    return {"item_new": item_new, "item_set": item_set, "item_close": item_close,
+            "item_drop": item_drop, "release_add": release_add, "release_remove": release_remove,
+            "step_add": pm_steps.cmd_add, "step_start": pm_steps.cmd_start,
+            "step_block": pm_steps.cmd_block, "step_tick": pm_steps.cmd_tick,
+            "export": _write_snapshot}
+
+
+def cmd_apply(a):
+    if not os.path.isdir(a.dir):
+        raise Usage("no such directory: %s" % a.dir)
+    try:
+        with open(a.ops, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except OSError as e:
+        raise Usage("cannot read %s: %s" % (a.ops, e))
+    except ValueError as e:
+        raise Usage("%s is not valid JSON: %s" % (a.ops, e))
+    if hasattr(sys.stdout, "reconfigure"):  # ok lines and the diff use LF on every platform
+        sys.stdout.reconfigure(newline="\n")
+    return pm_apply.apply(a.dir, doc, apply_handlers(), dry_run=a.dry_run)
+
+
 # ---------------------------------------------------------------------------
 # cli: subcommand table. Later tasks add rows (item close/drop/occur/show/list, ask, decline,
 # release new/add/remove/status/notes, releases-json, board) without changing main().
@@ -1557,6 +1590,15 @@ def _add_export(sub):
     p.set_defaults(func=cmd_export)
 
 
+def _add_apply(sub):
+    p = sub.add_parser("apply", help="apply a bounded op batch (ORBIT) to the files, all or nothing")
+    p.add_argument("dir")
+    p.add_argument("ops", help="ops.json: {on_behalf_of, request, ops: [...]}")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true",
+                   help="print a unified diff; write nothing")
+    p.set_defaults(func=cmd_apply)
+
+
 def _add_releases_json(sub):
     p = sub.add_parser("releases-json", help="regenerate releases.json from release.md files")
     p.add_argument("dir")
@@ -1568,7 +1610,7 @@ def _add_releases_json(sub):
 # group -> list of adders; None is the top level.
 COMMANDS = {
     None: [_add_next, _add_ask, _add_decline, _add_releases_json, _add_board,
-           _add_export],
+           _add_export, _add_apply],
     "item": [_add_item_new, _add_item_set, _add_item_log, _add_item_close, _add_item_drop,
              _add_item_occur, _add_item_show, _add_item_list],
     "release": [_add_release_new, _add_release_add, _add_release_remove, _add_release_status,
