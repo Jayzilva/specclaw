@@ -118,18 +118,18 @@ check "AC-18 skip marks H5 [-] with the reason, other lines unchanged" \
 cp "$SF" "$TMP/before"
 pm steps set "$SC" 101-bounded H1 owner @ana; r1=$?
 pm steps set "$SC" 101-bounded H1 estimate "3 h"; r2=$?
-pm steps set "$SC" 101-bounded H1 status done; r3=$?
-check "AC-18 set owner, estimate, status rewrite only H1" \
-  '[ "$r1$r2$r3" = 000 ] && [ "$(sed -n 5p "$SF")" = "- [x] \`H1\` requirements-gathering · @ana · Estimate: 3h · Actual: 0h" ] && [ "$(others "$SF" 5)" = "$(others "$TMP/before" 5)" ]'
-pm steps set "$SC" 101-bounded H2 status doing
-pm steps set "$SC" 101-bounded H3 status blocked
+pm steps tick "$SC" 101-bounded H1 --who @ana; r3=$?
+check "AC-18 set owner, estimate (then tick) rewrite only H1" \
+  '[ "$r1$r2$r3" = 000 ] && [ "$(sed -n 5p "$SF")" = "- [x] \`H1\` requirements-gathering · @ana · Estimate: 3h · Actual: 0h · by: @ana" ] && [ "$(others "$SF" 5)" = "$(others "$TMP/before" 5)" ]'
+pm steps start "$SC" 101-bounded H2 --who @pm
+pm steps block "$SC" 101-bounded H3 --who @dev
 check "AC-18 status markers: doing [~], blocked [!], auto tag kept" \
-  'grep -qxF -- "- [~] \`H2\` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done" "$SF" && grep -q "^- \[!\] \`H3\` peer-review .* · auto: pr$" "$SF"'
+  'grep -qxF -- "- [~] \`H2\` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done · by: @pm" "$SF" && grep -q "^- \[!\] \`H3\` peer-review .* · auto: pr · by: @dev$" "$SF"'
 
 # AC-18 invalid set → exit 2 and byte-identical
 cp "$SF" "$TMP/before"
 ok=1
-for args in "H1 status finished" "H1 status skipped" "H1 estimate soon" "H1 owner bob" "H1 colour red" \
+for args in "H1 status finished" "H1 status skipped" "H1 status done" "H2 status doing" "H1 status blocked" "H1 status todo""H1 estimate soon" "H1 owner bob" "H1 colour red" \
             "H99 owner @x" "X1 owner @x"; do
   # shellcheck disable=SC2086
   pm steps set "$SC" 101-bounded $args 2>/dev/null; [ $? = 2 ] || { ok=0; echo "  not 2: $args"; }
@@ -173,7 +173,7 @@ pm steps log "$SC" 101-bounded H1 30m "follow-up" --who @ana --date 2026-12-02; 
 pm steps log "$SC" 101-bounded H1 "1.5 h" "review notes" --who @ana --date 2026-12-03; r3=$?
 pm steps log "$SC" 101-bounded H6 2h "smoke run" --who @sam --date 2026-12-03; r4=$?
 check "AC-18 three logs on H1 (1h, 30m, 1.5 h) make Actual 3h; H6 log is 2h on its own" \
-  '[ "$r1$r2$r3$r4" = 0000 ] && [ "$(sed -n 5p "$SF")" = "- [x] \`H1\` requirements-gathering · @ana · Estimate: 3h · Actual: 3h" ] && grep -q "^- \[~\] \`H6\` smoke-test · @sam · Estimate: 1.5h · Actual: 2h · by: @sam$" "$SF"'
+  '[ "$r1$r2$r3$r4" = 0000 ] && [ "$(sed -n 5p "$SF")" = "- [x] \`H1\` requirements-gathering · @ana · Estimate: 3h · Actual: 3h · by: @ana" ] && grep -q "^- \[~\] \`H6\` smoke-test · @sam · Estimate: 1.5h · Actual: 2h · by: @sam$" "$SF"'
 check "AC-18 log lines appended under ## Log in the FR-28 shape" \
   '[ "$(sed -n "/^## Log$/,\$p" "$SF" | grep -c "^- ")" = 4 ] && grep -qxF -- "- 2026-12-03 · @ana · 1.5h · H1 review notes" "$SF" && grep -qxF -- "- 2026-12-02 · @ana · 0.5h · H1 follow-up" "$SF" && [ "$(tail -n 1 "$SF")" = "- 2026-12-03 · @sam · 2h · H6 smoke run" ]'
 pm steps show "$SC" 101-bounded > "$TMP/show"
@@ -208,6 +208,12 @@ pm steps log "$SC" 101-bounded H4 1h "x" --who @bob --date 2026-12-04 2>/dev/nul
 pm steps start "$SC" 101-bounded H4 --who @bob 2>/dev/null; r3=$?
 check "AC-19 tick: owner — another --who exits 1 naming the rule; tick/log/start byte-identical" \
   '[ "$r1$r2$r3" = 111 ] && grep -q "pm.steps.tick is owner: H4 belongs to @qa-lead" "$TMP/err" && cmp -s "$TMP/before" "$SF"'
+# review fix 2: set status may only reset to todo, through the same who-may-tick rule
+cp "$SF" "$TMP/before"
+pm steps set "$SC" 101-bounded H1 status todo --who @bob 2>"$TMP/err"; r1=$?
+pm steps set "$SC" 101-bounded H4 status done --who @qa-lead 2>"$TMP/err2"; r2=$?
+check "fix-2 set status todo by a non-owner under tick: owner exits 1; set status done exits 2 naming tick; byte-identical" \
+  '[ "$r1$r2" = 12 ] && grep -q "pm.steps.tick is owner" "$TMP/err" && grep -q "steps tick" "$TMP/err2" && cmp -s "$TMP/before" "$SF"'
 pm steps tick "$SC" 101-bounded H4 --who @qa-lead; r1=$?
 pm steps tick "$SC" 103-nosize H2 --who @anyone; r2=$?
 check "AC-19 tick: owner — the owner succeeds; a step with owner — accepts anyone" \
@@ -292,7 +298,7 @@ cp "$M" "$TMP/before"
 out="$(pm steps sync "$SC" 105-manual)"
 check "AC-20 manual [~] with by: and a blocked step stay unchanged after sync" \
   '[ "$out" = "nothing to sync" ] && cmp -s "$TMP/before" "$M" && grep -qxF -- "- [~] \`H2\` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done · by: @pm" "$M"'
-pm steps set "$SC" 105-manual H3 status todo
+pm steps set "$SC" 105-manual H3 status todo --who @dev
 sed -i 's/ · by: @dev$//' "$M"
 out="$(pm steps sync "$SC" 105-manual)"
 check "AC-20 archived change: peer-review without by: goes to done" \
@@ -346,6 +352,29 @@ check "AC-21 BOARD.md has the Human column with n/m and —" \
    && grep -q "^| 202-plain | change | .* | To do | — | — | — | — |$" "$B/BOARD.md"'
 s1="$(pm ask "$B" 201-steps)"; s2="$(pm ask "$B" 202-plain)"
 check "AC-21 ask prints skip for a change with steps, ask for one without" '[ "$s1" = skip ] && [ "$s2" = ask ]'
+
+# --- review fixes ---------------------------------------------------------------
+
+# fix 3 (FR-16): board --json writes no file, yet shows auto moves; markdown board persists them
+mkdir -p "$B/changes/203-auto"
+pm steps init "$B" 203-auto --profile bounded >/dev/null
+echo '{"phase":"tasks","phases":{"tasks":{"status":"done"}}}' > "$B/changes/203-auto/state.json"
+A3="$B/steps/203-auto.md"
+cp "$A3" "$TMP/before"
+pm board "$B" --json > "$TMP/board.json"; r1=$?
+same=1; cmp -s "$TMP/before" "$A3" && same=0
+jd="$(python3 -B -c 'import json,sys; r=[r for g in [json.load(open(sys.argv[1],encoding="utf-8"))] for r in g["unplanned"] if r["id"]=="203-auto"][0]; print([s["status"] for s in r["steps"] if s["step"]=="planning"][0])' "$TMP/board.json")"
+pm board "$B" >/dev/null; r2=$?
+check "fix-3 board --json leaves the steps file byte-identical but shows planning done; board (markdown) saves it" \
+  '[ "$r1$r2$same" = 000 ] && [ "$jd" = done ] && grep -q "^- \[x\] \`H2\` planning .* · auto: tasks done$" "$A3"'
+
+# fix 9 (FR-30): a closed (not raised) PR moves nothing on the pr rule
+mkdir -p "$B/changes/204-prclosed"
+pm steps init "$B" 204-prclosed --profile bounded >/dev/null
+echo '{"phase":"pr","phases":{"pr":{"status":"closed"}}}' > "$B/changes/204-prclosed/state.json"
+out="$(pm steps sync "$B" 204-prclosed)"
+check "fix-9 pr status closed leaves peer-review (auto: pr) at todo" \
+  '[ "$out" = "synced: H2 → done" ] && grep -q "^- \[ \] \`H3\` peer-review .* · auto: pr$" "$B/steps/204-prclosed.md"'
 
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

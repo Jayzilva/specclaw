@@ -145,7 +145,7 @@ pm/declined                                 changes whose "plan PM tasks?" answe
   in `run-plugin-split-tests.sh`'s plugin list, in `lib/plugins.sh` (`pm` feature) with a
   session-start hint when `.specclaw/items` exists, and in `.github/workflows/ci.yml`. Every plugin
   and marketplace entry is bumped to 0.9.18.
-- **FR-24** The core config template gains a commented `pm:` block (`billable_default`, `billable.kt`,
+- **FR-24** The core config template gains a documented (comment-annotated) `pm:` block (`billable_default`, `billable.kt`,
   `billable.meeting`, `meetings.mode`), inert without the plugin.
 
 **Human steps per change (amendment)**

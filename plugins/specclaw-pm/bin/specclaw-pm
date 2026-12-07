@@ -90,11 +90,16 @@ def read_text(path):
 
 def write_atomic(path, text):
     d = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except OSError:
+        mode = 0o644  # mkstemp is 0600; these files are committed and read by others
     fd, tmp = tempfile.mkstemp(prefix=".specclaw-pm-", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         os.replace(tmp, path)
+        os.chmod(path, mode)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -417,6 +422,10 @@ def item_set(a):
     value = one_line(value, field)
     typ = get_field(text, "Type") or ""
     if field == "status":
+        if value == "done":  # FR-7: done goes through the evidence checks
+            raise Usage("use: specclaw-pm item close %s %s (runs the done checks)" % (a.dir, a.id))
+        if value == "dropped":
+            raise Usage("use: specclaw-pm item drop %s %s \"<reason>\"" % (a.dir, a.id))
         if value not in STATUSES:
             raise Usage("bad status %r; valid: %s" % (value, " ".join(STATUSES)))
     elif field == "due":
@@ -674,10 +683,17 @@ def _declined(specclaw_dir):
         return []
 
 
+def valid_change_name(name):
+    """One rule for every change name joined into a path: no separators, drive prefixes or `..`."""
+    return bool(name) and pm_steps.CHANGE_RE.match(name) is not None and name != "archive"
+
+
 def _change_arg(s):
     s = one_line(s or "", "change")
     if not s:
         raise Usage("change name is empty")
+    if not valid_change_name(s):
+        raise Usage("bad change name %r (use [A-Za-z0-9][A-Za-z0-9._-]*)" % s)
     return s
 
 
@@ -847,7 +863,7 @@ def scope_remove(text, heading, name):
 
 def change_path(specclaw_dir, name):
     """Folder of an active or archived change, or None."""
-    if not name or name in (".", "..", "archive") or "/" in name or "\\" in name:
+    if not valid_change_name(name):
         return None
     for p in (os.path.join(specclaw_dir, "changes", name),
               os.path.join(specclaw_dir, "changes", "archive", name)):
@@ -1066,18 +1082,26 @@ def _import_releases_json(specclaw_dir):
     rows = data.get("releases") if isinstance(data, dict) else data
     if not isinstance(rows, list):
         raise Usage("%s has no releases list" % releases_json_path(specclaw_dir))
+    if not rows:
+        raise Usage("%s has an empty releases list; nothing imported" % releases_json_path(specclaw_dir))
+    bad = []
+    for n, r in enumerate(rows):
+        if not isinstance(r, dict) or not VERSION_RE.match(str(r.get("version") or "")):
+            bad.append("#%d %r: missing or invalid version" % (n + 1, r))
+            continue
+        target = r.get("target") or ""
+        if target and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(target)):
+            bad.append("#%d %s: invalid target %r (YYYY-MM-DD)" % (n + 1, r["version"], target))
+    if bad:  # all or nothing: never drop hand-written entries
+        raise Usage("%s: nothing imported; fix these entries: %s"
+                    % (releases_json_path(specclaw_dir), "; ".join(bad)))
     os.makedirs(releases_dir(specclaw_dir), exist_ok=True)
     for r in rows:
-        if not isinstance(r, dict) or not VERSION_RE.match(str(r.get("version") or "")):
-            print("specclaw-pm: skipped release entry without a valid version: %r" % (r,), file=sys.stderr)
-            continue
         v = str(r["version"])
         p = release_path(specclaw_dir, v)
         if os.path.exists(p):
             continue
         target = r.get("target") or ""
-        if target and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(target)):
-            target = ""
         changes = [str(c) for c in (r.get("changes") or []) if str(c).strip()]
         items = [str(c) for c in (r.get("items") or []) if str(c).strip()]
         billing = "yes" if r.get("billingMilestone") is True else "no"
@@ -1175,7 +1199,8 @@ def _read_state(path):
         return None
 
 
-def board_data(specclaw_dir):
+def board_data(specclaw_dir, persist=True):
+    """persist=False (board --json, FR-16) applies the FR-30 auto rules in memory only."""
     releases = []
     change_rel, item_rel = {}, {}
     for v, p in iter_releases(specclaw_dir):
@@ -1187,9 +1212,6 @@ def board_data(specclaw_dir):
         for i in scope_list(t, "Items"):
             item_rel.setdefault(i, v)
     known = set(r["version"] for r in releases)
-    for name, _ in iter_changes(specclaw_dir):
-        if os.path.isfile(pm_steps.steps_path(specclaw_dir, name)):
-            pm_steps.sync(specclaw_dir, name)
     rows, capacity = [], []
     for name, p in iter_items(specclaw_dir):
         text = read_text(p)
@@ -1220,7 +1242,7 @@ def board_data(specclaw_dir):
                      "human": None, "steps": [],
                      "link": _link(specclaw_dir, os.path.dirname(p))})
     for name, p in iter_changes(specclaw_dir):
-        human, steps, actual = pm_steps.board_info(specclaw_dir, name)
+        human, steps, actual = pm_steps.board_info(specclaw_dir, name, persist)
         rows.append({"id": name, "kind": "change", "title": change_title(p), "owner": None,
                      "column": change_column(_read_state(p), os.path.basename(os.path.dirname(p)) == "archive"), "release": change_rel.get(name),
                      "estimateHours": _change_estimate(p), "actualHours": actual, "billable": None,
@@ -1326,15 +1348,20 @@ def board_path(specclaw_dir):
             or (branch and branch == base):
         return tracked
     rc, path = _git(specclaw_dir, "rev-parse", "--path-format=absolute", "--git-path", "specclaw-BOARD.md")
-    if rc != 0 or not path:
-        return tracked
-    return path
+    if rc == 0 and path:
+        return path
+    # git < 2.31 has no --path-format: the plain form is relative to the directory git ran in
+    rc, path = _git(specclaw_dir, "rev-parse", "--git-path", "specclaw-BOARD.md")
+    if rc == 0 and path:
+        return path if os.path.isabs(path) else os.path.join(specclaw_dir, path)
+    raise Refused("cannot resolve .git/specclaw-BOARD.md; refusing to write the tracked BOARD.md "
+                  "off an integration branch")
 
 
 def cmd_board(a):
     if not os.path.isdir(a.dir):
         raise Usage("no such directory: %s" % a.dir)
-    data = board_data(a.dir)
+    data = board_data(a.dir, persist=not a.json)
     if a.json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0

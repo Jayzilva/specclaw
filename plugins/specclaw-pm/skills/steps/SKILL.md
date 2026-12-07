@@ -16,7 +16,8 @@ It is **tracking only**: no step ever blocks a specclaw command. Every write goe
 | start a checklist | `specclaw-pm steps init .specclaw <change> [--profile P]` |
 | add a step | `specclaw-pm steps add .specclaw <change> <step> [--owner @h] [--estimate 3h]` |
 | skip a step | `specclaw-pm steps skip .specclaw <change> <H> "<reason>"` |
-| change owner, estimate, status | `specclaw-pm steps set .specclaw <change> <H> owner\|estimate\|status <value>` |
+| change owner or estimate | `specclaw-pm steps set .specclaw <change> <H> owner\|estimate <value>` |
+| reset a step to todo (also unskips) | `specclaw-pm steps set .specclaw <change> <H> status todo --who @h` |
 | begin, block, finish | `specclaw-pm steps start\|block\|tick .specclaw <change> <H> --who @h` |
 | log hours | `specclaw-pm steps log .specclaw <change> <H> <hours> "<note>" --who @h [--date D]` |
 | apply automatic ticks | `specclaw-pm steps sync .specclaw <change>` |

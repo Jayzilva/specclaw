@@ -152,6 +152,8 @@ becomes "Plan PM tasks and human steps for this change too?".
 - **Files affected:** ~26 (estimated; ~17 new under `plugins/specclaw-pm/`, plus core plan reference,
   lean plan skill, session-start hook, plugins.sh, marketplace ×2, config template, split test, CI,
   CHANGELOG, version files)
+- **Size waiver:** new self-contained add-on plugin (one CLI, one module, docs); the edits to core are
+  about 30 lines behind `command -v specclaw-pm`. Approved by the operator 2026-12-07.
 - **Complexity:** medium
 - **Risk:** low for existing users (additive, core lifecycle untouched); medium for the format contract,
   hence the size

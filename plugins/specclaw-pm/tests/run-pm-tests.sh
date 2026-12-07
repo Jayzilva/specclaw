@@ -362,5 +362,49 @@ git checkout -q main && rm -f "$gp"
 mp="$(pm board "$BS")"
 check "AC-12 on main board writes .specclaw/BOARD.md" '[ "$mp" = "$BS/BOARD.md" ] && [ -f "$BS/BOARD.md" ] && [ ! -e "$gp" ]'
 
+# --- review fixes ---------------------------------------------------------------
+
+# fix 1: the bin is committed executable, so plugin bin/ puts it on PATH
+REPO="$(cd "$(dirname "$BIN")" && git rev-parse --show-toplevel)"
+mode="$(git -C "$REPO" ls-files -s plugins/specclaw-pm/bin/specclaw-pm | cut -c1-6)"
+check "fix-1 bin/specclaw-pm is git mode 100755" '[ "$mode" = 100755 ]'
+
+# fix 4: releases.json --import is all or nothing
+F="$TMP/imp1/.specclaw"; mkdir -p "$F"
+printf '%s\n' '{"releases":[{"version":"1.0.0"},{"target":"2026-12-01"},{"version":"1.1.0","target":"soon"}]}' > "$F/releases.json"
+cp "$F/releases.json" "$TMP/imp1.json"
+pm releases-json "$F" --import > /dev/null 2>"$TMP/out"; r1=$?
+check "fix-4 --import with invalid entries exits 2 naming them, writes nothing, no releases/" \
+  '[ "$r1" = 2 ] && grep -q "#2" "$TMP/out" && grep -q "#3" "$TMP/out" && cmp -s "$F/releases.json" "$TMP/imp1.json" && [ ! -e "$F/releases" ]'
+E="$TMP/imp2/.specclaw"; mkdir -p "$E"
+printf '%s\n' '{"releases":[]}' > "$E/releases.json"
+pm releases-json "$E" --import > /dev/null 2>&1; r2=$?
+check "fix-4 --import of an empty list exits 2 and creates no releases/" \
+  '[ "$r2" = 2 ] && [ ! -e "$E/releases" ] && grep -qx "{\"releases\":\[\]}" "$E/releases.json"'
+
+# fix 5: change names never escape .specclaw (drive prefix, ..)
+pm ask "$SC" 'C:foo' > /dev/null 2>&1; r1=$?
+pm decline "$SC" '../x' > /dev/null 2>&1; r2=$?
+pm steps init "$SC" '../x' > /dev/null 2>&1; r3=$?
+check "fix-5 ask C:foo, decline ../x and steps init ../x exit 2" '[ "$r1$r2$r3" = 222 ]'
+
+# fix 6: rewritten files are 0644, not mkstemp's 0600 (POSIX only)
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) echo "SKIP: fix-6 file mode (Windows)" ;;
+  *)
+    fi6="$(pm item new "$SC" other "Mode check")"
+    pm item set "$SC" "${fi6:0:5}" owner @m
+    fm="$(stat -c %a "$(item_md "$fi6")" 2>/dev/null || stat -f %Lp "$(item_md "$fi6")")"
+    check "fix-6 rewritten item.md is mode 644" '[ "$fm" = 644 ]' ;;
+esac
+
+# fix 7: item set status done/dropped go through close/drop
+fi7="$(pm item new "$SC" other "Status gate")"
+cp "$(item_md "$fi7")" "$TMP/before7"
+pm item set "$SC" "${fi7:0:5}" status done 2>"$TMP/e1"; r1=$?
+pm item set "$SC" "${fi7:0:5}" status dropped 2>"$TMP/e2"; r2=$?
+check "fix-7 item set status done/dropped exit 2 pointing to item close/drop; file unchanged" \
+  '[ "$r1$r2" = 22 ] && grep -q "item close" "$TMP/e1" && grep -q "item drop" "$TMP/e2" && cmp -s "$TMP/before7" "$(item_md "$fi7")"'
+
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

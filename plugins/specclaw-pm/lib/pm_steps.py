@@ -39,11 +39,16 @@ def read_text(path):
 
 def write_atomic(path, text):
     d = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except OSError:
+        mode = 0o644  # mkstemp is 0600; these files are committed and read by others
     fd, tmp = tempfile.mkstemp(prefix=".specclaw-pm-", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         os.replace(tmp, path)
+        os.chmod(path, mode)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -303,8 +308,11 @@ def counts(steps):
     return sum(1 for s in live if s["status"] == "done"), len(live)
 
 
-def board_info(specclaw_dir, change):
+def board_info(specclaw_dir, change, persist=True):
     """(human, steps, actual) for a board change row (FR-32).
+
+    The FR-30 auto rules are applied first. persist=False applies them in memory only, so
+    `board --json` writes no file (FR-16); persist=True saves them like `steps sync`.
 
     human = {"done", "total"} or None without a steps file; steps = list of row dicts ([] without
     a file); actual = sum of the steps' Actual: hours when at least one step has log lines, else None.
@@ -312,7 +320,9 @@ def board_info(specclaw_dir, change):
     path = steps_path(specclaw_dir, change)
     if not os.path.isfile(path):
         return None, [], None
-    lines = read_text(path).split("\n")
+    lines, _moved = _auto_lines(specclaw_dir, change, persist)
+    if lines is None:
+        return None, [], None
     steps = [s for s in (parse_step(l) for l in lines) if s]
     done, total = counts(steps)
     rows, total_h, logged = [], 0.0, False
@@ -438,13 +448,22 @@ def cmd_set(a):
     elif a.field == "estimate":
         s["estimate"] = estimate_arg(a.value)
     else:
+        # FR-29: only `todo` (reset / unskip) goes through set; the rest need start|block|tick
         v = (a.value or "").strip()
         if v == "skipped":
             _usage("use: steps skip <dir> <change> <H> \"<reason>\"")
-        if v not in MARKERS:
-            _usage("bad status %r (use todo, doing, blocked or done)" % v)
-        s["status"] = v
+        if v in ("doing", "blocked", "done"):
+            _usage("use: steps %s <dir> <change> <H> --who @handle"
+                   % {"doing": "start", "blocked": "block", "done": "tick"}[v])
+        if v != "todo":
+            _usage("bad status %r (set accepts only todo; use steps start|block|tick)" % v)
+        if a.who is None:
+            _usage("--who @handle is required for: steps set ... status todo")
+        who = who_arg(a.who)
+        check_who(read_steps_config(a.dir), s, who)
+        s["status"] = "todo"
         s["skipped"] = None
+        s["by"] = None
     save_line(path, lines, i, s)
 
 
@@ -599,9 +618,10 @@ def auto_target(rule, state):
         if v.get("status") == "passed" or v.get("verdict") == "PASS" or archived:
             return "done"
     elif rule == "pr":
-        if archived or st("pr").get("status") == "merged":
+        pr = st("pr").get("status")
+        if archived or pr in ("merged", "archived"):
             return "done"
-        if "pr" in ph:
+        if pr in ("raised", "open", "created", "draft"):
             return "doing"
     return None
 
@@ -612,13 +632,23 @@ def sync_moves(specclaw_dir, change):
     A missing steps file or state.json changes nothing. Steps without `auto:`, with `by:` (a person
     set the marker), skipped or blocked are never touched.
     """
+    return _auto_lines(specclaw_dir, change, True)[1]
+
+
+def _auto_lines(specclaw_dir, change, persist):
+    """(lines, moved) after the FR-30 auto rules; lines is None without a steps file.
+
+    persist=False leaves the file untouched (board --json, FR-16).
+    """
+    if not CHANGE_RE.match(change or ""):
+        return None, []
     path = steps_path(specclaw_dir, change)
-    if not CHANGE_RE.match(change or "") or not os.path.isfile(path):
-        return []
+    if not os.path.isfile(path):
+        return None, []
+    lines = read_text(path).split("\n")
     state = _read_state(specclaw_dir, change)
     if state is None:
-        return []
-    lines = read_text(path).split("\n")
+        return lines, []
     moved = []
     for i, l in enumerate(lines):
         s = parse_step(l)
@@ -628,9 +658,9 @@ def sync_moves(specclaw_dir, change):
         if want and RANK[want] > RANK[s["status"]]:
             lines[i] = render_step(dict(s, status=want))
             moved.append(("H%d" % s["n"], want))
-    if moved:
+    if moved and persist:
         write_atomic(path, "\n".join(lines))
-    return moved
+    return lines, moved
 
 
 def sync(specclaw_dir, change):
@@ -685,6 +715,7 @@ def add_set(sub):
     p.add_argument("step")
     p.add_argument("field")
     p.add_argument("value")
+    p.add_argument("--who", help="@handle; required for status todo")
     p.set_defaults(func=cmd_set)
 
 
