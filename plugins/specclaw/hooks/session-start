@@ -84,6 +84,7 @@ NOTICE=""
 # shellcheck disable=SC1091  # sourced lib, resolved at runtime
 if . "${PLUGIN_DIR}/lib/plugins.sh" 2>/dev/null; then
   [ -d ./.specclaw/analysis ] && missing "brownfield analysis" bf
+  [ -d ./.specclaw/items ] && missing "planning items and releases" pm
   { [ "$(section_val github sync)" = true ] || [ "$(section_val azdo enabled)" = true ] || [ "$(section_val jira enabled)" = true ]; } \
     && missing "tracker sync" sync
   { [ "$(section_val party enabled)" = true ] || [ "$(section_val automation auto_mode)" = true ]; } \

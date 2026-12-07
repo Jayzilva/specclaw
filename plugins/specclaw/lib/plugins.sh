@@ -12,6 +12,7 @@ plugin_feature() {
     sync)   echo "specclaw-gh-sync|specclaw-sync|keep changes in step with GitHub issues, Azure Boards or Jira" ;;
     bf)     echo "specclaw-bf-status|specclaw-bf|brownfield analysis maps an existing codebase before you change it" ;;
     extras) echo "specclaw-party|specclaw-extras|the review panel and automation" ;;
+    pm)     echo "specclaw-pm|specclaw-pm|plan non-dev work (spikes, KT, meetings, releases) beside changes on one board" ;;
     dash)   echo "|specclaw-dash|a /dash pane shows builds, review rounds, lessons and token use in one place" ;;
     *) return 1 ;;
   esac

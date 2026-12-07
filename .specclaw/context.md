@@ -20,6 +20,11 @@ drives the spec-first lifecycle `propose` → `plan` → `build` → `verify` �
   (brownfield, tracker sync, automation/knowledge/review panel). Core never runs an add-on script
   without a `command -v` guard; add-on scripts call core scripts by bare name, with a PATH fallback
   to `../../specclaw/bin`. All ten manifests and both marketplaces share one version.
+- `plugins/specclaw-pm/` — the planning layer (change 069): typed non-dev work items
+  (`.specclaw/items/I-NNN-<type>-<slug>/item.md`, own counter), releases
+  (`.specclaw/releases/<version>/release.md`), a generated `releases.json` (a superset of the shape One
+  Global Portal PSA reads) and `BOARD.md` showing changes and items together. One python3-stdlib CLI,
+  `specclaw-pm`; core only asks "plan PM tasks too?" at the end of plan, behind `command -v`.
 - `plugins/specclaw-review/` — the local review loop (change 044). It is python3-stdlib only: one core library
   (`lib/review_core.py`, `lib/review_memory.py`) behind the `specclaw-review` CLI, a stdio MCP server
   (`mcp/server.py`, `.mcp.json`) and a `PreToolUse` guard (`hooks/guard-memory`). Rule packs live in

@@ -231,6 +231,17 @@ loop:
   ci_max_iterations: 3     # CI outer loop cap
   ci_timeout_seconds: 1200 # per-cycle CI wall-clock before halt
 
+# PM planning layer (specclaw-pm add-on) — non-dev work items, releases and the board.
+# Inert without the plugin. Billable is copied onto an item when it is created, so editing
+# these later never re-bills existing items.
+pm:
+  billable_default: yes      # an item's Billable when neither --billable nor a type default applies
+  billable:
+    kt: no
+    meeting: no
+  meetings:
+    mode: series             # series | occurrence | series+client | capacity
+
 # Party mode — an adversarial panel that argues a proposal before it becomes a plan
 # A haiku classifier sizes the panel to the proposal; role-specialised subagents
 # critique it from non-overlapping angles and `specclaw-party` tallies the verdict.
@@ -488,7 +499,7 @@ plugin:
 
 # Add-on plugin tips (specclaw-suggest). A "no" to a tip adds its feature here.
 plugins:
-  dismissed: []        # any of: review, fleet, sync, bf, extras
+  dismissed: []        # any of: review, fleet, sync, bf, extras, pm
 
 # Azure DevOps integration (optional)
 # Run `specclaw auth azdo` to configure. Token stored in .specclaw/.env (gitignored).
