@@ -1,0 +1,250 @@
+{
+  "changes": [
+    {
+      "archived": true,
+      "human": null,
+      "key": "090-old-thing",
+      "phase": "archived",
+      "release": null,
+      "size": "spike",
+      "tasks": [
+        {
+          "agentMinutes": null,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": null,
+          "ref": "T1",
+          "status": "done",
+          "title": "Done long ago"
+        }
+      ],
+      "title": "Old thing"
+    },
+    {
+      "archived": false,
+      "human": {
+        "done": 1,
+        "total": 5
+      },
+      "key": "101-contract-link",
+      "phase": "build",
+      "release": "1.2.0",
+      "size": "bounded",
+      "tasks": [
+        {
+          "agentMinutes": 20,
+          "aiBudgetUsd": 1.0,
+          "doneBy": null,
+          "estimateHours": 2,
+          "ref": "T1",
+          "status": "done",
+          "title": "Contract table"
+        },
+        {
+          "agentMinutes": 60,
+          "aiBudgetUsd": 0.5,
+          "doneBy": "@dev-a",
+          "estimateHours": 1.5,
+          "ref": "T2",
+          "status": "in_progress",
+          "title": "Wire the contract picker"
+        },
+        {
+          "agentMinutes": null,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": null,
+          "ref": "T3",
+          "status": "todo",
+          "title": "Copy review"
+        },
+        {
+          "agentMinutes": null,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": null,
+          "ref": "T4",
+          "status": "failed",
+          "title": "Load test"
+        },
+        {
+          "agentMinutes": null,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": null,
+          "ref": "T5",
+          "status": "deferred",
+          "title": "Later work"
+        }
+      ],
+      "title": "Contract link"
+    },
+    {
+      "archived": false,
+      "human": null,
+      "key": "102-lean-api",
+      "phase": null,
+      "release": null,
+      "size": null,
+      "tasks": [
+        {
+          "agentMinutes": 10,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": 1,
+          "ref": "T1",
+          "status": "todo",
+          "title": "Endpoint"
+        },
+        {
+          "agentMinutes": null,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": null,
+          "ref": "T2",
+          "status": "done",
+          "title": "Tests"
+        },
+        {
+          "agentMinutes": null,
+          "aiBudgetUsd": null,
+          "doneBy": null,
+          "estimateHours": null,
+          "ref": "T3",
+          "status": "in_progress",
+          "title": "still in the section (lower heading)"
+        }
+      ],
+      "title": "Lean API"
+    }
+  ],
+  "items": [
+    {
+      "billable": true,
+      "capacity": null,
+      "clientVisible": false,
+      "due": "2026-12-15",
+      "estimateHours": 4,
+      "id": "I-001",
+      "links": [],
+      "mode": null,
+      "owner": "@dev-a",
+      "release": null,
+      "status": "todo",
+      "title": "Pick a PDF library",
+      "type": "spike"
+    },
+    {
+      "billable": false,
+      "capacity": null,
+      "clientVisible": false,
+      "due": null,
+      "estimateHours": null,
+      "id": "I-002",
+      "links": [
+        "docs/kt.md",
+        "101-contract-link"
+      ],
+      "mode": null,
+      "owner": null,
+      "release": null,
+      "status": "todo",
+      "title": "Handover to support",
+      "type": "kt"
+    },
+    {
+      "billable": true,
+      "capacity": null,
+      "clientVisible": true,
+      "due": null,
+      "estimateHours": null,
+      "id": "I-003",
+      "links": [],
+      "mode": null,
+      "owner": "@devops",
+      "release": "1.2.0",
+      "status": "doing",
+      "title": "Environment setup",
+      "type": "other"
+    }
+  ],
+  "project": "kelani-portal",
+  "psa": {
+    "projectKey": "KEL"
+  },
+  "releases": [
+    {
+      "billingMilestone": true,
+      "changes": [
+        "101-contract-link"
+      ],
+      "items": [
+        "I-003"
+      ],
+      "status": "planning",
+      "target": "2026-12-20",
+      "version": "1.2.0"
+    },
+    {
+      "billingMilestone": false,
+      "changes": [],
+      "items": [],
+      "status": "planning",
+      "target": null,
+      "version": "1.10.0"
+    }
+  ],
+  "schema": "specclaw.snapshot/1",
+  "steps": [
+    {
+      "auto": null,
+      "by": "@ba",
+      "change": "101-contract-link",
+      "estimateHours": null,
+      "id": "H1",
+      "owner": "@ba",
+      "status": "done",
+      "step": "requirements-gathering"
+    },
+    {
+      "auto": "tasks done",
+      "by": null,
+      "change": "101-contract-link",
+      "estimateHours": null,
+      "id": "H2",
+      "owner": "@pm",
+      "status": "todo",
+      "step": "planning"
+    },
+    {
+      "auto": "pr",
+      "by": null,
+      "change": "101-contract-link",
+      "estimateHours": null,
+      "id": "H3",
+      "owner": "@dev",
+      "status": "todo",
+      "step": "peer-review"
+    },
+    {
+      "auto": null,
+      "by": null,
+      "change": "101-contract-link",
+      "estimateHours": null,
+      "id": "H4",
+      "owner": "@qa",
+      "status": "todo",
+      "step": "qa"
+    },
+    {
+      "auto": null,
+      "by": null,
+      "change": "101-contract-link",
+      "estimateHours": 2,
+      "id": "H5",
+      "owner": "@devops",
+      "status": "todo",
+      "step": "deployment"
+    }
+  ]
+}

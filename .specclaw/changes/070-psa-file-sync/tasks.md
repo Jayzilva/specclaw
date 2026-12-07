@@ -14,7 +14,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 1 — Task lines and export
 
-- [ ] `T1` — `lib/pm_tasks.py` and `lib/pm_export.py`; `specclaw-pm export`; golden-file tests (AC-1, AC-2, AC-3)
+- [x] `T1` — `lib/pm_tasks.py` and `lib/pm_export.py`; `specclaw-pm export`; golden-file tests (AC-1, AC-2, AC-3)
   - Files: plugins/specclaw-pm/lib/pm_tasks.py, plugins/specclaw-pm/lib/pm_export.py, plugins/specclaw-pm/bin/specclaw-pm, plugins/specclaw-pm/tests/run-export-tests.sh, plugins/specclaw-pm/tests/fixtures/snapshot-expected.json
   - Estimate: large
   - Kind: backend
