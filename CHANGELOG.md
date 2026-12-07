@@ -4,6 +4,30 @@ All notable changes to specclaw are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.19] — 2026-12-07
+
+### Added
+- **`specclaw-psa`, One Global Portal PSA sync from the repo's own files.** The PSA board was kept in
+  step with specclaw through several routes (a pushed MCP payload, delivery events, push trailers,
+  effort hooks), each with its own rules, and a board edit landed only in PSA's database, so a
+  developer's `.specclaw/` never saw it. Now git holds the planning structure and PSA holds the time:
+  - **`specclaw-pm export`** writes `.specclaw/sync/snapshot.json` (`specclaw.snapshot/1`): changes and
+    their `T<n>` tasks, items, human steps and releases. It is deterministic, additive-only within v1,
+    and carries no hours worked, rates, cost or tokens. PSA reads it at each pushed commit, so PSA
+    keeps no second parser.
+  - **`specclaw-pm apply ops.json [--dry-run]`** is how PSA's agent, ORBIT, writes back. A batch of
+    bounded ops (`item.*`, `step.*`, `task.status`, `release.add|remove`) runs on a staging copy
+    through the existing commands, all or nothing, on behalf of a person. ORBIT never creates changes
+    or adds `T<n>` tasks; a dev task it marks done carries `Done-By: @h via ORBIT (unverified)` and
+    is not build evidence.
+  - **`pm.time.store: psa`** sends hours to PSA instead of the files, because personal time needs
+    roles git cannot enforce (a PM sees every entry, a developer only their own). `item log` and
+    `steps log` then refuse and point to `specclaw-psa time`.
+  - **The `specclaw-psa` plugin:** `link` (config, no secrets), `time` (posts one entry to
+    `/api/psa/time` with a personal token from `~/.onegp/psa-token`, never printed), `check` (a CI
+    gate for a stale snapshot) and a pre-commit `hook` that restages the snapshot. Its README holds
+    the four contracts PSA builds against: snapshot, ops, time API and commit trailers.
+
 ## [0.9.18] — 2026-12-07
 
 ### Added

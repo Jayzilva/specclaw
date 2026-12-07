@@ -83,7 +83,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 8 — Changelog and context
 
-- [ ] `T8` — CHANGELOG 0.9.19 and context.md line for specclaw-psa
+- [x] `T8` — CHANGELOG 0.9.19 and context.md line for specclaw-psa
   - Files: CHANGELOG.md, .specclaw/context.md
   - Estimate: small
   - Kind: docs

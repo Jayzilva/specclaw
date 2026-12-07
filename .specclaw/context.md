@@ -25,6 +25,11 @@ drives the spec-first lifecycle `propose` → `plan` → `build` → `verify` �
   (`.specclaw/releases/<version>/release.md`), a generated `releases.json` (a superset of the shape One
   Global Portal PSA reads) and `BOARD.md` showing changes and items together. One python3-stdlib CLI,
   `specclaw-pm`; core only asks "plan PM tasks too?" at the end of plan, behind `command -v`.
+  Change 070 adds `lib/pm_tasks.py`, `pm_export.py` (`export` → `sync/snapshot.json`) and
+  `pm_apply.py` (`apply`, the bounded op set ORBIT writes through).
+- `plugins/specclaw-psa/` — One Global Portal PSA sync (change 070): `specclaw-psa link|time|check|hook`,
+  python3 stdlib. Git holds the planning structure, PSA holds time (`pm.time.store: psa`); the README
+  is the cross-repo contract (snapshot, ops, time API, trailers).
 - `plugins/specclaw-review/` — the local review loop (change 044). It is python3-stdlib only: one core library
   (`lib/review_core.py`, `lib/review_memory.py`) behind the `specclaw-review` CLI, a stdio MCP server
   (`mcp/server.py`, `.mcp.json`) and a `PreToolUse` guard (`hooks/guard-memory`). Rule packs live in
