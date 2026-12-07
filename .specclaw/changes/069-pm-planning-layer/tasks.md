@@ -114,7 +114,7 @@ item lifecycle, releases, board), because they share one file. Each slice ships 
 
 ### Wave 11 — Registration and version
 
-- [ ] `T7` — Registration and version: both marketplaces, plugin-split list, CI step, 0.9.18 in every manifest and marketplace entry (AC-15, AC-16)
+- [x] `T7` — Registration and version: both marketplaces, plugin-split list, CI step, 0.9.18 in every manifest and marketplace entry (AC-15, AC-16)
   - Files: .claude-plugin/marketplace.json, .agents/plugins/marketplace.json, plugins/specclaw/tests/run-plugin-split-tests.sh, .github/workflows/ci.yml, plugins/specclaw/.claude-plugin/plugin.json, plugins/specclaw/.codex-plugin/plugin.json, plugins/specclaw-bf/.claude-plugin/plugin.json, plugins/specclaw-bf/.codex-plugin/plugin.json, plugins/specclaw-sync/.claude-plugin/plugin.json, plugins/specclaw-sync/.codex-plugin/plugin.json, plugins/specclaw-extras/.claude-plugin/plugin.json, plugins/specclaw-extras/.codex-plugin/plugin.json, plugins/specclaw-review/.claude-plugin/plugin.json, plugins/specclaw-review/.codex-plugin/plugin.json, plugins/specclaw-fleet/.claude-plugin/plugin.json, plugins/specclaw-fleet/.codex-plugin/plugin.json, plugins/specclaw-dash/.claude-plugin/plugin.json, plugins/specclaw-dash/.codex-plugin/plugin.json
   - Estimate: small
   - Kind: config
