@@ -168,6 +168,76 @@ check "FR-6 item.drop, release.remove and step.add apply; step.add reports the n
    && ! grep -q "101-contract-link" "$SC/releases/1.2.0/release.md" \
    && grep -q "^ok 2 step.add 101-contract-link:H[0-9]*$" "$TMP/out" && grep -q "handover · @pm · Estimate: 1h" "$SC/steps/101-contract-link.md"'
 
+# --- AC-7 / FR-7: task.status on a change's T<n> tasks ---------------------------------------------
+PARSE="$(command -v specclaw-parse-tasks || echo "$HERE/../../specclaw/bin/specclaw-parse-tasks")"
+C2="$SC/changes/102-picker"
+mkdir -p "$C2" "$SC/changes/archive/090-old"
+cat > "$C2/tasks.md" <<'EOF'
+# Tasks
+
+```markdown
+- [ ] `T9` — fenced example, not a task
+```
+
+- [ ] `T1` — Contract table
+  - Files: a.ts
+  - Estimate: 2h
+- [!] `T2` — Picker
+  - Files: b.ts
+- [ ] `T3` — Wire it
+  - Files: c.ts
+EOF
+printf '# Change\n\n## Tasks\n\n- [ ] `T1` — Old\n' > "$SC/changes/archive/090-old/change.md"
+count() { bash "$PARSE" --count "$C2/tasks.md" 2>/dev/null; }   # <done> <total> <failed> <deferred>
+N0="$(count)"
+
+ops '{"on_behalf_of": "@dev-a", "request": "orb-t1", "ops": [
+  {"op": "task.status", "change": "102-picker", "ref": "T1", "status": "done"},
+  {"op": "task.status", "change": "102-picker", "ref": "T3", "status": "in_progress"}]}'
+apply_; r=$?
+check "AC-7 done adds one Done-By line under T1; in_progress marks T3; fenced T9 untouched" \
+  '[ "$r" = 0 ] && grep -q "^ok 0 task.status 102-picker:T1$" "$TMP/out" \
+   && [ "$(sed -n "/\`T1\`/{n;p;}" "$C2/tasks.md")" = "  - Done-By: @dev-a via ORBIT (unverified)" ] \
+   && grep -q "^- \[x\] \`T1\`" "$C2/tasks.md" && grep -q "^- \[~\] \`T3\`" "$C2/tasks.md" \
+   && grep -q "^- \[ \] \`T9\`" "$C2/tasks.md" && [ "$(grep -c "Done-By" "$C2/tasks.md")" = 1 ]'
+
+ops '{"on_behalf_of": "@dev-b", "request": "orb-t2", "ops": [
+  {"op": "task.status", "change": "102-picker", "ref": "T1", "status": "done"}]}'
+apply_
+check "AC-7 done again replaces the Done-By line (one line, new handle)" \
+  '[ "$(grep -c "Done-By" "$C2/tasks.md")" = 1 ] && grep -q "Done-By: @dev-b via ORBIT" "$C2/tasks.md"'
+
+if [ -n "$N0" ]; then
+  check "AC-7 core specclaw-parse-tasks --count: total unchanged (3), done 0 to 1"     'set -- $N0; t0=$2; d0=$1; set -- $(count); [ "$2" = "$t0" ] && [ "$t0" = 3 ] && [ "$1" = $((d0 + 1)) ]'
+else
+  echo "SKIP: specclaw-parse-tasks not runnable here; marker checks still ran"
+fi
+
+ops '{"on_behalf_of": "@dev-a", "request": "orb-t3", "ops": [
+  {"op": "task.status", "change": "102-picker", "ref": "T1", "status": "todo"}]}'
+apply_
+check "AC-7 moving away from done removes the Done-By line" \
+  'grep -q "^- \[ \] \`T1\`" "$C2/tasks.md" && ! grep -q "Done-By" "$C2/tasks.md" && grep -q "  - Estimate: 2h" "$C2/tasks.md"'
+
+S1="$(sums)"
+ops '{"on_behalf_of": "@dev-a", "request": "orb-t4", "ops": [
+  {"op": "task.status", "change": "102-picker", "ref": "T2", "status": "done"}]}'
+apply_; r=$?
+check "AC-7 a failed task cannot go to done (exit 1, byte-identical)" \
+  '[ "$r" = 1 ] && grep -q "^op 0 task.status: 102-picker:T2 is failed" "$TMP/err" && [ "$(sums)" = "$S1" ]'
+
+ops '{"on_behalf_of": "@dev-a", "request": "orb-t5", "ops": [
+  {"op": "task.status", "change": "090-old", "ref": "T1", "status": "done"}]}'
+apply_; r=$?
+check "AC-7 an archived change is refused (exit 1, byte-identical)" \
+  '[ "$r" = 1 ] && grep -q "archived" "$TMP/err" && [ "$(sums)" = "$S1" ]'
+
+ops '{"on_behalf_of": "@dev-a", "request": "orb-t6", "ops": [
+  {"op": "task.status", "change": "102-picker", "ref": "T9", "status": "done"}]}'
+apply_; r=$?
+check "AC-7 a fenced or unknown ref exits 2; failed task can move to in_progress" \
+  '[ "$r" = 2 ] && [ "$(sums)" = "$S1" ] && { ops "{\"on_behalf_of\": \"@dev-a\", \"request\": \"orb-t7\", \"ops\": [{\"op\": \"task.status\", \"change\": \"102-picker\", \"ref\": \"T2\", \"status\": \"in_progress\"}]}"; apply_; } && grep -q "^- \[~\] \`T2\`" "$C2/tasks.md"'
+
 rm -f "$TMP/out" "$TMP/err"
 echo "PASS $PASS / FAIL $FAIL"
 [ "$FAIL" = 0 ] || exit 1

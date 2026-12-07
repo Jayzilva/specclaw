@@ -33,7 +33,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 3 — Dev task status
 
-- [ ] `T3` — `task.status` op with the Done-By line, archived refusal, failed/deferred rule; tests (AC-7)
+- [x] `T3` — `task.status` op with the Done-By line, archived refusal, failed/deferred rule; tests (AC-7)
   - Files: plugins/specclaw-pm/lib/pm_apply.py, plugins/specclaw-pm/lib/pm_tasks.py, plugins/specclaw-pm/tests/run-apply-tests.sh
   - Estimate: medium
   - Kind: backend

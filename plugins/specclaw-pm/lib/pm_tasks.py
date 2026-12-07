@@ -216,3 +216,32 @@ def set_marker(text, ref, marker, lean=False):
             lines[i] = lines[i][:3] + ch + lines[i][4:]
             return "\n".join(lines)
     raise KeyError("no task %s" % ref)
+
+
+DONE_BY_RE = re.compile(r"^\s+- Done-By:")
+
+
+def set_status(text, ref, status, done_by=None, lean=False):
+    """(new text, old status) with task `ref` moved to `status` (FR-7).
+
+    `done` with `done_by` puts `  - Done-By: <handle> via ORBIT (unverified)` directly under the task
+    line, replacing an earlier Done-By line in the task's block; any other status removes it.
+    Raises KeyError for an unknown ref, ValueError for a bad status.
+    """
+    if status not in MARKER_OF:
+        raise ValueError("bad status %r" % status)
+    lines, found = task_lines(text, lean)
+    for k, (i, m) in enumerate(found):
+        if m.group(2) != ref:
+            continue
+        old = STATUS_OF.get(m.group(1), "todo")
+        end = found[k + 1][0] if k + 1 < len(found) else len(lines)
+        j = i + 1
+        while j < end and (lines[j].strip() == "" or lines[j][:1].isspace()):
+            j += 1
+        block = [ln for ln in lines[i + 1:j] if not DONE_BY_RE.match(ln)]
+        if status == "done" and done_by:
+            block.insert(0, "  - Done-By: %s via ORBIT (unverified)" % done_by)
+        head = lines[i][:3] + MARKER_OF[status] + lines[i][4:]
+        return "\n".join(lines[:i] + [head] + block + lines[j:]), old
+    raise KeyError("no task %s" % ref)

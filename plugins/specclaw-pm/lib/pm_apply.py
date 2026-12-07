@@ -146,8 +146,33 @@ def _release_edit(key):
     return run
 
 
+def _run_task_status(h, d, op, who):
+    """FR-7: move one T<n> task of a live change; never adds or removes tasks."""
+    import pm_tasks
+    cdir = pm_steps.change_dir(d, op["change"])
+    if cdir is None:
+        raise Usage("no change %s" % op["change"])
+    if os.path.basename(os.path.dirname(cdir)) == "archive":
+        raise Refused("%s is archived; its tasks are closed" % op["change"])
+    path, lean = pm_tasks.task_file(cdir)
+    if path is None:
+        raise Usage("%s has no tasks.md or change.md" % op["change"])
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    try:
+        new, old = pm_tasks.set_status(text, op["ref"], op["status"], done_by=who, lean=lean)
+    except KeyError:
+        raise Usage("%s has no task %s" % (op["change"], op["ref"]))
+    if old in ("failed", "deferred") and op["status"] == "done":
+        raise Refused("%s:%s is %s; it can only move to todo or in_progress" % (op["change"], op["ref"], old))
+    if new != text:  # staging copy: a plain write; copy-back to the real tree is the atomic step
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(new)
+    return "%s:%s" % (op["change"], op["ref"])
+
+
 # op -> (required {field: check}, optional {field: check}, runner). A runner of None is a reserved op:
-# it validates but refuses to run. T3 fills task.status with one entry here.
+# it validates but refuses to run.
 OPS = {
     "item.new": ({"type": _str, "title": _str},
                  {"release": _str, "owner": _str, "due": _str, "estimate": _hours,
@@ -162,7 +187,7 @@ OPS = {
     "step.tick": ({"change": _change, "id": _str}, {}, _step_mark("step_tick")),
     "release.add": ({"version": _str, "name": _str}, {}, _release_edit("release_add")),
     "release.remove": ({"version": _str, "name": _str}, {}, _release_edit("release_remove")),
-    "task.status": ({"change": _change, "ref": _str, "status": _one_of(TASK_STATUSES)}, {}, None),
+    "task.status": ({"change": _change, "ref": _str, "status": _one_of(TASK_STATUSES)}, {}, _run_task_status),
 }
 
 
