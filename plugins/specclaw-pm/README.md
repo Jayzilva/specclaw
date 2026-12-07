@@ -99,6 +99,21 @@ Each item has `Estimate: 4h · Actual: 3h`, the plan-line format One Global Port
 
 Hours accept `2h`, `1.5 h`, `45m`, `45 min`.
 
+With `pm.time.store: psa` (set by `specclaw-psa link`), `item log` and `steps log` refuse with
+"time is kept in PSA for this project: use specclaw-psa time". Hours then live in One Global Portal
+PSA, where a PM sees every entry and a developer only their own; no `Actual` hours are written to files.
+
+## Snapshot and apply (One Global Portal PSA sync)
+
+- `specclaw-pm export .specclaw [--stdout]` writes `.specclaw/sync/snapshot.json`
+  (`specclaw.snapshot/1`): changes with their `T<n>` tasks, items, human steps and releases. It is
+  deterministic and holds no hours worked. PSA reads it at every pushed commit.
+- `specclaw-pm apply .specclaw ops.json [--dry-run]` applies a batch of ops (`item.*`, `step.*`,
+  `task.status`, `release.add|remove`) all or nothing, on behalf of a person. ORBIT uses it to write
+  back. It never creates changes or adds `T<n>` tasks.
+
+The schema and the ops contract are in the specclaw-psa README.
+
 ## Generated files
 
 Never edit these by hand; they are rebuilt from `item.md`, `release.md` and each change's `state.json`.
@@ -122,11 +137,13 @@ specclaw-pm board .specclaw [--json]
 specclaw-pm ask .specclaw <change>
 specclaw-pm steps init|add|skip|set|start|block|tick|log|show|sync .specclaw <change> ...
 specclaw-pm decline .specclaw <change>
+specclaw-pm export .specclaw [--stdout]
+specclaw-pm apply .specclaw <ops.json> [--dry-run]
 ```
 
 Exit codes: 0 ok, 1 refused (done check, release gate), 2 usage or validation error.
 
 ## Tests
 
-`bash plugins/specclaw-pm/tests/run-pm-tests.sh` and `bash plugins/specclaw-pm/tests/run-steps-tests.sh`,
-offline, in temp repos.
+`bash plugins/specclaw-pm/tests/run-pm-tests.sh`, `run-steps-tests.sh`, `run-export-tests.sh` and
+`run-apply-tests.sh` (all in `plugins/specclaw-pm/tests/`), offline, in temp repos.

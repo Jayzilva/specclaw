@@ -249,6 +249,14 @@ pm:
       spike: [requirements-gathering, code-review]
       bounded: [requirements-gathering, planning, peer-review, qa, deployment]
       architectural: [requirements-gathering, requirements-engineering, planning, design-review, peer-review, code-review, qa, uat, deployment, configuration, documentation, monitoring]
+  time:
+    store: file              # file = Actual hours in item/step files | psa = hours go to One Global Portal PSA (specclaw-psa time)
+
+# One Global Portal PSA sync (specclaw-psa). Set by `specclaw-psa link`; no secrets here.
+# The personal token lives in ~/.onegp/psa-token.
+# psa:
+#   url: "https://portal.example"
+#   project_key: "KEL"
 
 # Party mode — an adversarial panel that argues a proposal before it becomes a plan
 # A haiku classifier sizes the panel to the proposal; role-specialised subagents

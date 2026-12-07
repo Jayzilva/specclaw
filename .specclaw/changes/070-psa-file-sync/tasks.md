@@ -63,7 +63,7 @@ Each task touches the bin only through `grep -n` and small edits; it never reads
 
 ### Wave 6 — Skills and docs
 
-- [ ] `T6` — specclaw-psa skills (link, time), manifests, README with the four contracts; specclaw-pm README sections; config template `psa:` and `pm.time.store` (FR-14, FR-15)
+- [x] `T6` — specclaw-psa skills (link, time), manifests, README with the four contracts; specclaw-pm README sections; config template `psa:` and `pm.time.store` (FR-14, FR-15)
   - Files: plugins/specclaw-psa/skills/link/SKILL.md, plugins/specclaw-psa/skills/time/SKILL.md, plugins/specclaw-psa/.claude-plugin/plugin.json, plugins/specclaw-psa/.codex-plugin/plugin.json, plugins/specclaw-psa/README.md, plugins/specclaw-pm/README.md, plugins/specclaw/templates/config.yaml
   - Estimate: medium
   - Kind: docs
