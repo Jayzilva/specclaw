@@ -102,9 +102,24 @@ The project default is `pm.meetings.mode` in config. The user can always overrid
 A single python3 bin, `specclaw-pm`, with subcommands (the specclaw-sync precedent) does all writes. The
 skills only call it.
 
+**9. Human steps per change (amendment, 2026-12-07).** In AI-native development the agent builds,
+but developers and other roles still do requirements gathering, requirements engineering, planning,
+design review, peer review, QA, UAT, deployment, configuration, debugging, documentation and
+monitoring. Each change gets one checklist, `.specclaw/steps/<change>.md`, built from a profile.
+Profiles live in config (`pm.steps.profiles`) and vary by project. The default profile is the
+change's size. Steps can be added, skipped with a reason, or owned per change. Steps that specclaw
+already observes tick themselves from `state.json` (planning, code review, peer review). Every step
+logs hours like an item, so the effort per change is people plus agents. Who may tick a step is set
+per project (`pm.steps.tick: any | owner | listed`). This is **tracking only**: no step ever blocks a
+specclaw phase. The board shows `Human done/total` on each change row. The plan-time question
+becomes "Plan PM tasks and human steps for this change too?".
+
 ## Scope
 
 ### In Scope
+- Human steps per change: profiles, catalogue with default roles, auto steps from `state.json`,
+  add / skip / set / start / tick / log / show, the per-project who-may-tick rule, board column and
+  `--json` steps, widened plan-time question.
 - The once-per-change "plan PM tasks too?" ask at the end of core `/specclaw:plan` (full and lean),
   guarded by `command -v specclaw-pm`, plus the session-start install hint.
 - Meeting modes `series`, `occurrence`, `series+client`, `capacity`.
@@ -148,7 +163,12 @@ skills only call it.
    to plan PM tasks for the change.
 3. Meetings: several tracking modes, chosen with the user per meeting (see 8).
 4. Money stays in PSA. Release notes do not draft invoice lines.
-5. Fork only for now (Jayzilva/specclaw). No PR to chan4lk/specclaw.
+5. Fork only for now (Jayzilva/specclaw). No PR to chan4lk/specclaw. The operator will raise a PR to
+   specclaw later.
+7. Human steps per change are in this change (amendment). Catalogue: requirements gathering,
+   requirements engineering, planning, design review, peer review, QA, UAT, deployment,
+   configuration, debugging, documentation, monitoring. Profiles vary per project. Who may tick
+   is per project (any role, owner only, or a listed set). Tracking only, never a gate.
 6. The worktree lives at `D:\fde-program\specclaw` so PSA and specclaw work share one workspace. A
    later PSA-facing specclaw plugin will sit beside this one.
 

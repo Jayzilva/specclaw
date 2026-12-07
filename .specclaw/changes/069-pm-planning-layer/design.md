@@ -168,6 +168,44 @@ pm:
     mode: series             # series | occurrence | series+client | capacity
 ```
 
+### Human steps (amendment)
+
+`.specclaw/steps/129-psa-project-contract-link.md`:
+
+```markdown
+# Steps: 129-psa-project-contract-link
+
+**Profile:** bounded
+
+- [x] `H1` requirements-gathering · @ba · Estimate: 3h · Actual: 4h
+- [x] `H2` planning · @pm · Estimate: — · Actual: 0h · auto: tasks done
+- [~] `H3` peer-review · @dev-b · Estimate: 1h · Actual: 0.5h · auto: pr raised
+- [ ] `H4` qa · @qa · Estimate: 4h · Actual: 0h
+- [-] `H5` deployment · @devops · Estimate: — · Actual: 0h · skipped: library, nothing to deploy
+
+## Log
+- 2026-12-08 · @ba · 2h · H1 workshop with client
+- 2026-12-09 · @ba · 2h · H1 follow-up
+- 2026-12-10 · @dev-b · 0.5h · H3 first pass
+```
+
+Steps live outside the change folder, so core's change readers and `specclaw-parse-tasks` never see
+them. They use `H<n>` ids rather than `T<n>`. The config reader gains a third level for
+`pm.steps.roles.<step>` and `pm.steps.profiles.<name>`, and inline `[a, b]` lists (block lists are
+also accepted).
+
+```yaml
+pm:
+  steps:
+    tick: any                # any | owner | listed
+    allowed: []              # handles that may tick when tick: listed
+    roles: {}                # e.g. qa: "@qa-lead"
+    profiles:
+      spike: [requirements-gathering, code-review]
+      bounded: [requirements-gathering, planning, peer-review, qa, deployment]
+      architectural: [requirements-gathering, requirements-engineering, planning, design-review, peer-review, code-review, qa, uat, deployment, configuration, documentation, monitoring]
+```
+
 ## API Changes
 
 CLI surface (all take `.specclaw` as first positional after the verb, the core convention):
@@ -179,6 +217,7 @@ specclaw-pm release new|add|remove|status|notes .specclaw <version> ...
 specclaw-pm releases-json .specclaw [--import]
 specclaw-pm board .specclaw [--json]
 specclaw-pm ask .specclaw <change>
+specclaw-pm steps init|add|skip|set|start|block|tick|log|show|sync .specclaw <change> ...
 specclaw-pm decline .specclaw <change>
 ```
 
@@ -200,6 +239,12 @@ Skills: `/specclaw-pm:plan`, `/specclaw-pm:item`, `/specclaw-pm:release`, `/spec
    the same pattern as the sync steps, so no new extension mechanism is needed (operator decision 2).
 6. **Billable snapshot at creation**: an item's billing never changes because config changed.
 7. **No money in notes or json beyond hours**: rates and cost stay in PSA (operator decision 4).
+
+8. **Human steps are a checklist per change, not items**: they happen on every change, and items would
+   multiply folders and board rows. They reuse the item machinery (hours, log lines, owner) and are
+   tracking only (operator decision 7).
+9. **Auto steps read `state.json`** so work specclaw already records is never ticked twice, and they
+   only move forward.
 
 ## Risks & Mitigations
 

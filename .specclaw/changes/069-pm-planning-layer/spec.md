@@ -148,6 +148,55 @@ pm/declined                                 changes whose "plan PM tasks?" answe
 - **FR-24** The core config template gains a commented `pm:` block (`billable_default`, `billable.kt`,
   `billable.meeting`, `meetings.mode`), inert without the plugin.
 
+**Human steps per change (amendment)**
+
+- **FR-25** `.specclaw/steps/<change>.md` holds one checklist per change: `# Steps: <change>`,
+  `**Profile:** <name>`, then one line per step
+  `- [ ] \`H1\` <step> · <@owner or —> · Estimate: <h or —> · Actual: <h>` with an optional trailing
+  `· auto: <rule>` or `· skipped: <reason>`, then `## Log`. Markers: `[ ]` todo, `[~]` doing, `[!]`
+  blocked, `[x]` done, `[-]` skipped. Step ids `H<n>` are per change and never reused.
+- **FR-26** Catalogue (built in, each with a default role): `requirements-gathering` (@ba),
+  `requirements-engineering` (@ba), `planning` (@pm), `design-review` (@lead), `peer-review` (@dev),
+  `code-review` (@lead), `qa` (@qa), `uat` (@client), `deployment` (@devops), `configuration` (@devops),
+  `debugging` (@dev), `documentation` (@dev), `monitoring` (@devops). Names outside the catalogue are
+  allowed in profiles and `steps add`; they have no default role and no auto rule.
+  `pm.steps.roles.<step>` overrides a default role.
+- **FR-27** Profiles: `pm.steps.profiles.<name>: [step, ...]` in config. Shipped template profiles:
+  `spike: [requirements-gathering, code-review]`;
+  `bounded: [requirements-gathering, planning, peer-review, qa, deployment]`;
+  `architectural: [requirements-gathering, requirements-engineering, planning, design-review,
+  peer-review, code-review, qa, uat, deployment, configuration, documentation, monitoring]`.
+  With no config profiles, the same three are built in. `steps init .specclaw <change> [--profile P]`
+  uses `--profile`, else the profile named like the change's recorded size, else `architectural`.
+  `init` refuses (exit 2) when the file exists, the change folder does not, or the profile is unknown.
+- **FR-28** `steps add <dir> <change> <step> [--owner @h] [--estimate 3h]`,
+  `steps skip <dir> <change> <H> "<reason>"` (reason required),
+  `steps set <dir> <change> <H> owner|estimate|status <value>`,
+  `steps start|block|tick <dir> <change> <H> --who @h`, and
+  `steps log <dir> <change> <H> <hours> "<note>" --who @h [--date D]`, which appends
+  `- D · @h · 1.5h · H<n> note` and rewrites that step's `Actual`.
+  `steps show <dir> <change>` prints the checklist with `done/total` (skipped steps excluded from total).
+- **FR-29** Who may change a step, per project, from `pm.steps.tick`: `any` (default, any `--who`),
+  `owner` (the step's owner only, and anyone when the step has no owner), `listed` (the step owner or a
+  handle in `pm.steps.allowed`). Start, block, tick and log check it, and the CLI exits 1 naming the
+  rule when the check fails. `--who` is required for those commands. It is a record of who did the work,
+  not authentication.
+- **FR-30** Auto rules, applied by `steps sync <dir> <change>` and by `board` before it reads steps:
+  `planning` done when phase `tasks` is done; `code-review` done when verify passed; `peer-review`
+  doing when a PR is raised and done when it is merged or the change is archived. An auto step never
+  moves backwards, and a step a person ticked is never changed. Logging hours on an auto step is
+  allowed.
+- **FR-31** Steps are tracking only: no specclaw command reads them to allow or refuse anything.
+- **FR-32** Board: each change row gains `human: {done, total}` and its `actualHours` becomes the sum of
+  its steps' logged hours (null when none). Markdown shows a `Human` column `3/6` (`—` without a steps
+  file). `--json` rows for changes carry `steps: [{id, step, owner, status, estimateHours,
+  actualHours}]`.
+- **FR-33** `ask` also prints `skip` when `steps/<change>.md` exists. The core question (FR-20) reads
+  "Plan PM tasks and human steps (requirements, reviews, QA, deploy, monitoring) for this change too?".
+  `/specclaw-pm:plan <change>` runs `steps init` (showing the profile and letting the user add, skip or
+  assign owners) before suggesting items.
+- **FR-34** The core config template documents `pm.steps` (`tick`, `allowed`, `roles`, `profiles`).
+
 ### Non-Functional Requirements
 
 - **NFR-1** python3 standard library only, same as specclaw-review. No YAML, no network.
@@ -196,7 +245,20 @@ pm/declined                                 changes whose "plan PM tasks?" answe
   off PATH, the core test suites pass unchanged. (FR-20, NFR-4)
 - **AC-15** `run-plugin-split-tests.sh` passes with specclaw-pm in the list; every manifest and
   marketplace entry reads 0.9.18; the description lint and shellcheck gates pass. (FR-22, FR-23)
-- **AC-16** `tests/run-pm-tests.sh` runs offline in a temp repo, covers AC-1 to AC-13, and is listed in
+- **AC-17** `steps init` on a bounded change writes the bounded profile with default roles; an
+  unknown profile, a missing change and an existing file each exit 2; a custom config profile with a
+  non-catalogue step works. (FR-25..FR-27)
+- **AC-18** `add`, `skip` (reason required), `set`, `start`, `tick` and `log` change only the target
+  line; three logs on one step sum into its `Actual`; `show` prints `done/total` without skipped
+  steps. (FR-28)
+- **AC-19** With `tick: owner`, a different `--who` exits 1 and the file is byte-identical; with
+  `tick: listed`, a handle in `allowed` succeeds; with `any`, everyone succeeds. (FR-29)
+- **AC-20** `steps sync` ticks `planning` after tasks done, `code-review` after verify passed and moves
+  `peer-review` to doing on PR raised; it never un-ticks, and a manually ticked step is unchanged.
+  (FR-30)
+- **AC-21** `board --json` change rows carry `human` and `steps`, `actualHours` is the steps' sum,
+  and BOARD.md shows the `Human` column; `ask` prints `skip` once a steps file exists. (FR-32, FR-33)
+- **AC-16** `tests/run-pm-tests.sh` runs offline in a temp repo, covers AC-1 to AC-13 and AC-17 to AC-21, and is listed in
   `ci.yml`. (FR-22, FR-23)
 
 ## Edge Cases
