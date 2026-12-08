@@ -128,6 +128,10 @@ def _changes(specclaw_dir, r, change_rel, warn):
         tasks, issues = pm_tasks.read_tasks(p)
         for msg in issues:
             warn("%s: %s" % (name, msg))
+        measured = pm_tasks.measured_minutes(p)
+        for t in tasks:
+            if t["ref"] in measured:  # only when measured: a task with no closed span keeps its shape
+                t["agentMinutesActual"] = measured[t["ref"]]
         human = None
         if pm_steps.CHANGE_RE.match(name) and os.path.isfile(pm_steps.steps_path(specclaw_dir, name)):
             done, total = pm_steps.counts(pm_steps.iter_steps(specclaw_dir, name))

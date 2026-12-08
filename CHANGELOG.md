@@ -4,6 +4,16 @@ All notable changes to specclaw are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`specclaw-pm export`: measured agent minutes.** A task whose build left closed task spans in the
+  change's `timeline.jsonl` (`specclaw-timer`) now carries `agentMinutesActual` in the snapshot:
+  the minutes between each start and its stop, retries added, one decimal. A task with no closed
+  span keeps its shape (no field), so older snapshots stay equal. One Global Portal PSA shows it
+  beside the planned `agentMinutes` (PSA change 128). Still no hours worked by people, rates, cost
+  or tokens.
+
 ## [0.9.19] — 2026-12-07
 
 ### Added

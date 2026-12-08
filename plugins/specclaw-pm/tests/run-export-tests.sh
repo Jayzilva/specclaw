@@ -204,6 +204,15 @@ PY
 check "set_marker changes one line, skips fences, raises on unknown ref" '[ "$(tail -1 "$TMP/out")" = ok ]'
 rm -f "$TMP/out"
 
+# measured agent minutes (PSA change 128): closed task spans of timeline.jsonl, retries added, only when measured
+printf '%s\n' '{"ev":"start","span":"T1","kind":"task","ts":1000}' '{"ev":"stop","span":"T1","ts":1900}' \
+  '{"ev":"start","span":"T1","kind":"task","attempt":"2","ts":2000}' '{"ev":"stop","span":"T1","ts":2330}' \
+  '{"ev":"start","span":"plan","kind":"phase","ts":1}' '{"ev":"stop","span":"plan","ts":999}' \
+  '{"ev":"start","span":"T2","kind":"task","ts":3000}' 'not json' > "$SC/changes/101-contract-link/timeline.jsonl"
+pm export "$SC" >/dev/null 2>&1
+check "measured agent minutes: T1 is 20.5 (two attempts), an open span and other changes carry no field" \
+  '[ "$(q "[t.get(\"agentMinutesActual\") for t in c[\"101-contract-link\"][\"tasks\"][:2]] + [sum(\"agentMinutesActual\" in t for t in c[\"102-lean-api\"][\"tasks\"])]")" = "[20.5, None, 0]" ]'
+
 pm export "$TMP/nope" >/dev/null 2>&1; r=$?
 check "export on a missing dir exits 2" '[ "$r" = 2 ]'
 

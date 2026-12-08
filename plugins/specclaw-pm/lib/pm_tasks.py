@@ -14,6 +14,7 @@ one per line, split on `·`, `|` or `;`:
 A bad value is None and is reported as an issue, never guessed. A t-shirt Estimate
 (small/medium/large, the build planner's size) is None without an issue: it is not hours.
 """
+import json
 import os
 import re
 
@@ -176,6 +177,32 @@ def parse_tasks(text, lean=False):
                 _apply_field(task, key, value, issues)
         tasks.append({kk: vv for kk, vv in task.items() if not kk.startswith("_")})
     return tasks, issues
+
+
+def measured_minutes(change_dir):
+    """{task ref: minutes} from the closed task spans in the change's timeline.jsonl.
+
+    A span is a start and the next stop with the same ref (specclaw-timer). Retries add up. An
+    open span, a bad line or a missing file adds nothing, so the result depends only on the file.
+    """
+    try:
+        text = _read(os.path.join(change_dir, "timeline.jsonl"))
+    except OSError:
+        return {}
+    open_at, seconds = {}, {}
+    for line in text.split(chr(10)):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict) or not isinstance(ev.get("ts"), (int, float)):
+            continue
+        ref = ev.get("span")
+        if ev.get("ev") == "start" and ev.get("kind") == "task":
+            open_at[ref] = ev["ts"]
+        elif ev.get("ev") == "stop" and ref in open_at:
+            seconds[ref] = seconds.get(ref, 0) + max(0, ev["ts"] - open_at.pop(ref))
+    return {ref: _num(round(s / 60.0, 1)) for ref, s in seconds.items()}
 
 
 def task_file(change_dir):

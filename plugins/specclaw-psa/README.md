@@ -87,6 +87,8 @@ psa:
 `specclaw-pm export <dir>` writes `<dir>/sync/snapshot.json`, schema `specclaw.snapshot/1`. It is
 deterministic (sorted keys, fixed list order, indent 2, no timestamps). Within v1 the schema only
 grows: fields are added, never renamed or removed. It holds no hours worked, rates, cost or tokens.
+A task that was built with timing on also carries `agentMinutesActual` (minutes of its closed task
+spans in `timeline.jsonl`); a task without a measurement has no such field.
 
 ```json
 {
