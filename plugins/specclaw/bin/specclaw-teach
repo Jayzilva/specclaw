@@ -109,11 +109,13 @@ EOF
     awk -v k="$key" -v v="$value" '
       { print }
       /^teach:[[:space:]]*$/ && !done { print "  " k ": " v; done=1 }
-    ' "$CONFIG_FILE" > "$CONFIG_FILE.tmp" && mv "$CONFIG_FILE.tmp" "$CONFIG_FILE" || {
+    ' "$CONFIG_FILE" > "$CONFIG_FILE.tmp"
+    awk_rc=$?
+    if (( awk_rc != 0 )) || ! mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"; then
       rm -f "$CONFIG_FILE.tmp"
       echo "Error: could not add teach.$key" >&2
       exit 1
-    }
+    fi
     return
   fi
   awk -v k="$key" -v v="$value" '
