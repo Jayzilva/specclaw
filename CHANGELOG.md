@@ -94,6 +94,22 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `templates/teaching.md`, `templates/knowledge/learner-profile.md`,
     `references/teaching-mode.md`, and a `teach:` block in `templates/config.yaml`.
 
+## [0.8.0] — 2026-10-12
+
+### Changed
+- **Lean, output-first flow is the default for new projects.** `init` writes `flow: lean`; each
+  change is one `change.md`, and change 001 draws a plain-HTML mock at `.specclaw/mock/index.html`
+  that later changes extend. Tasks run UI first, then backend, then integration. Verify compares
+  screenshots of the app and the mock (Playwright via `specclaw-screenshot`) or asks for a by-eye
+  check. Projects with no `flow` key keep the full flow.
+- **Split into four plugins in one marketplace:** `specclaw` (core), `specclaw-bf` (brownfield),
+  `specclaw-sync` (GitHub, Azure DevOps, Jira) and `specclaw-extras` (auto, loop, learn, patterns,
+  context, author-spec, debug, renumber, review panel). Add-on commands moved namespace, e.g.
+  `/specclaw-bf:bf-replay`, `/specclaw-sync:issue`, `/specclaw-extras:debug`. All plugins share
+  one version; the session-start hook names any add-on your config needs but is not installed.
+- Every skill and agent description is one trigger-first sentence; the description lint covers
+  all four plugins with an empty baseline. README and docs rewritten for the lean flow.
+
 ## [0.14.2] — 2026-08-25
 
 ### Added

@@ -1,0 +1,625 @@
+#!/usr/bin/env bash
+# specclaw-azdo-issue — Create and update Azure Boards Work Items for specclaw changes
+#
+# Usage:
+#   specclaw-azdo-issue create   <specclaw_dir> <change>
+#   specclaw-azdo-issue update   <specclaw_dir> <change>
+#   specclaw-azdo-issue comment  <specclaw_dir> <change> "<comment text>"
+#   specclaw-azdo-issue close    <specclaw_dir> <change>
+#   specclaw-azdo-issue link-pr  <specclaw_dir> <change> <project_id> <repo_id> <pr_id>
+#   specclaw-azdo-issue show     <specclaw_dir> <change>
+#   specclaw-azdo-issue updates  <specclaw_dir> <change>
+#   specclaw-azdo-issue tag      <specclaw_dir> <change> <tag>
+#   specclaw-azdo-issue claim    <specclaw_dir> <change> <tag> [blocking-tag...]
+#   specclaw-azdo-issue untag    <specclaw_dir> <change> <tag>
+#   specclaw-azdo-issue fields   <specclaw_dir> <change> key=value...
+#   specclaw-azdo-issue whoami   <specclaw_dir> <change>
+#   specclaw-azdo-issue optin    <specclaw_dir> <change> <tag> <upn>
+#   specclaw-azdo-issue records  <specclaw_dir> <change>
+#
+# `optin` assigns the item to <upn> when it is unassigned and adds <tag> as the
+# caller, in one rev-guarded PATCH. An existing <tag> is removed first and then
+# re-added, so the revision history always shows the caller adding it. It exits 4
+# when the item is assigned to someone else.
+# `whoami` prints the identity behind AZDO_TOKEN; `records` prints the fleet
+# run-update comments, newest first, as JSON.
+#
+# `fields` writes only keys mapped under azdo.fleet_fields.<key> (and `state`
+# through azdo.fleet_states.<value>), then always posts one comment listing
+# every pair, so the record survives a process with no custom fields.
+#
+# Reads AZDO_TOKEN / AZDO_ORG / AZDO_PROJECT from .specclaw/.env (set by
+# /specclaw-sync:auth-azdo) and azdo.boards.* from config.yaml.
+
+set -euo pipefail
+
+# Portable sed -i for both GNU (Linux) and BSD (macOS) sed.
+sed_i() {
+  local expr="$1"; shift
+  if [[ "$(uname)" == "Darwin" ]]; then
+    sed -i '' "$expr" "$@"
+  else
+    sed -i "$expr" "$@"
+  fi
+}
+
+usage() {
+  sed -n '2,/^$/{ s/^# \?//; p; }' "$0"
+  exit 0
+}
+
+[[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && usage
+
+if [[ $# -lt 3 ]]; then
+  echo "ERROR: Expected at least: <subcommand> <specclaw_dir> <change>" >&2
+  echo "Run with --help for usage." >&2
+  exit 1
+fi
+
+SUBCMD="$1"
+SPECCLAW_DIR="$2"
+CHANGE_NAME="$3"
+
+CONFIG_FILE="$SPECCLAW_DIR/config.yaml"
+AUTH_FILE="$SPECCLAW_DIR/.env"
+CHANGE_DIR="$SPECCLAW_DIR/changes/$CHANGE_NAME"
+[[ -d "$CHANGE_DIR" || ! -d "$SPECCLAW_DIR/features/$CHANGE_NAME" ]] || CHANGE_DIR="$SPECCLAW_DIR/features/$CHANGE_NAME"
+STATUS_FILE="$CHANGE_DIR/status.md"
+
+[[ -d "$CHANGE_DIR" ]] || { echo "ERROR: Change not found: $CHANGE_DIR" >&2; exit 1; }
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+warn() { echo "WARNING: $*" >&2; }
+
+# ─── Auth ─────────────────────────────────────────────────────────────────────
+
+# shellcheck disable=SC1090
+[[ -f "$AUTH_FILE" ]] && source "$AUTH_FILE"
+
+AZDO_TOKEN="${AZDO_TOKEN:-}"
+AZDO_ORG="${AZDO_ORG:-}"
+AZDO_PROJECT="${AZDO_PROJECT:-}"
+
+# Minimal YAML reader: supports `section.field` (2-level) and `section.sub.field` (3-level).
+yaml_val() {
+  local file="$1" key="$2"
+  python3 - "$file" "$key" <<'PY' 2>/dev/null || true
+import sys, re
+path, key = sys.argv[1], sys.argv[2]
+parts = key.split('.')
+try:
+    with open(path) as fh:
+        lines = fh.readlines()
+except FileNotFoundError:
+    sys.exit(0)
+# Compute indent of each line, build a stack-aware traversal.
+def strip_quotes(s):
+    s = s.strip()
+    # Strip inline `# comment` (whitespace + # to EOL) UNLESS the value is
+    # a quoted string whose content includes a literal `#` — in which case
+    # we take the quoted content first.
+    if s.startswith('"'):
+        end = s.find('"', 1)
+        if end != -1:
+            return s[1:end]
+    if s.startswith("'"):
+        end = s.find("'", 1)
+        if end != -1:
+            return s[1:end]
+    # Unquoted — strip inline comment + trailing whitespace
+    s = re.sub(r'\s+#.*$', '', s).rstrip()
+    return s
+target_depth = len(parts)
+stack = []  # list of (indent, key)
+for raw in lines:
+    line = raw.rstrip('\n')
+    if not line.strip() or line.lstrip().startswith('#'):
+        continue
+    indent = len(line) - len(line.lstrip(' '))
+    # Pop stack to current indent
+    while stack and stack[-1][0] >= indent:
+        stack.pop()
+    # Parse "key:" or "key: value"
+    m = re.match(r'^([A-Za-z0-9_]+)\s*:\s*(.*)$', line.strip())
+    if not m:
+        continue
+    k, v = m.group(1), m.group(2)
+    stack.append((indent, k))
+    current_path = [s[1] for s in stack]
+    if current_path == parts and v != '':
+        print(strip_quotes(v))
+        sys.exit(0)
+PY
+}
+
+# Fall back to config.yaml for non-secret values
+if [[ -z "$AZDO_ORG" && -f "$CONFIG_FILE" ]]; then
+  AZDO_ORG="$(yaml_val "$CONFIG_FILE" "azdo.org")"
+  AZDO_PROJECT="$(yaml_val "$CONFIG_FILE" "azdo.project")"
+fi
+
+WORK_ITEM_TYPE="$(yaml_val "$CONFIG_FILE" "azdo.boards.work_item_type")"
+WORK_ITEM_TYPE="${WORK_ITEM_TYPE:-Feature}"
+BOARDS_TAG="$(yaml_val "$CONFIG_FILE" "azdo.boards.tag")"
+BOARDS_TAG="${BOARDS_TAG:-specclaw}"
+
+# Validate credentials before any subcommand that hits ADO
+require_creds() {
+  [[ -n "$AZDO_TOKEN" ]]   || die "Azure DevOps credentials missing — run /specclaw-sync:auth-azdo"
+  [[ -n "$AZDO_ORG" ]]     || die "AZDO_ORG missing — run /specclaw-sync:auth-azdo"
+  [[ -n "$AZDO_PROJECT" ]] || die "AZDO_PROJECT missing — run /specclaw-sync:auth-azdo"
+}
+
+# ─── HTTP helpers ─────────────────────────────────────────────────────────────
+
+auth_header() {
+  printf ':%s' "$AZDO_TOKEN" | base64 2>/dev/null | tr -d '\n'
+}
+
+ado_get() {
+  local path="$1"
+  local url="https://dev.azure.com/${AZDO_ORG}/${AZDO_PROJECT}/_apis/${path}"
+  curl -sf --max-time 30 -X GET "$url" \
+    -H "Authorization: Basic $(auth_header)" \
+    -H "Accept: application/json"
+}
+
+ado_post_json() {
+  local path="$1" body="$2" content_type="${3:-application/json}"
+  local url="https://dev.azure.com/${AZDO_ORG}/${AZDO_PROJECT}/_apis/${path}"
+  curl -sf --max-time 30 -X POST "$url" \
+    -H "Authorization: Basic $(auth_header)" \
+    -H "Content-Type: $content_type" \
+    -H "Accept: application/json" \
+    -d "$body"
+}
+
+ado_patch_json() {
+  local path="$1" body="$2"
+  local url="https://dev.azure.com/${AZDO_ORG}/${AZDO_PROJECT}/_apis/${path}"
+  curl -sf --max-time 30 -X PATCH "$url" \
+    -H "Authorization: Basic $(auth_header)" \
+    -H "Content-Type: application/json-patch+json" \
+    -H "Accept: application/json" \
+    -d "$body"
+}
+
+# ─── Helpers ──────────────────────────────────────────────────────────────────
+
+# Idempotency check — extract existing Work Item ID from status.md if present.
+# Uses `|| true` so a no-match doesn't trip set -e / pipefail.
+existing_wi_id() {
+  [[ -f "$STATUS_FILE" ]] || { echo ""; return 0; }
+  local line id=""
+  line="$(grep -oE '^\*\*Azure Boards Work Item:\*\* \[#[0-9]+\]' "$STATUS_FILE" 2>/dev/null | head -1 || true)"
+  if [[ -n "$line" ]]; then
+    id="$(printf '%s' "$line" | sed -E 's/.*\[#([0-9]+)\].*/\1/' || true)"
+  fi
+  printf '%s' "$id"
+}
+
+# Extract the Work Item URL line from status.md
+existing_wi_url() {
+  [[ -f "$STATUS_FILE" ]] || { echo ""; return 0; }
+  local url
+  url="$(grep -oE '\(https://[^)]+\)' "$STATUS_FILE" 2>/dev/null | grep -m1 '_workitems' | tr -d '()' || true)"
+  printf '%s' "$url"
+}
+
+# Build description HTML from proposal + tasks
+build_description_html() {
+  local proposal="$CHANGE_DIR/proposal.md" tasks="$CHANGE_DIR/tasks.md"
+  local out=""
+  if [[ -f "$proposal" ]]; then
+    out+="<h3>Proposal</h3><pre>$(sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' "$proposal" | head -200)</pre>"
+  fi
+  if [[ -f "$tasks" ]]; then
+    out+="<h3>Tasks</h3><pre>$(grep -E '^- \[' "$tasks" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</pre>"
+  fi
+  printf '%s' "$out"
+}
+
+# Truncate title to 252 chars + ellipsis if longer
+title_from_proposal() {
+  local proposal="$CHANGE_DIR/proposal.md"
+  local title
+  [[ -f "$proposal" ]] || { echo "$CHANGE_NAME"; return; }
+  # Use the H1 line "# Proposal: <title>" if present
+  title="$(grep -m1 '^# Proposal: ' "$proposal" | sed 's/^# Proposal: //' || true)"
+  [[ -z "$title" ]] && title="$CHANGE_NAME"
+  if [[ ${#title} -gt 252 ]]; then
+    title="${title:0:252}…"
+  fi
+  printf '%s' "$title"
+}
+
+# JSON-escape a string for embedding into a body
+json_escape() {
+  python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()), end="")'
+}
+
+# ─── Subcommands ──────────────────────────────────────────────────────────────
+
+cmd_create() {
+  require_creds
+  local existing
+  existing="$(existing_wi_id)"
+  if [[ -n "$existing" ]]; then
+    local url
+    url="$(existing_wi_url)"
+    warn "Work Item already created: #$existing ($url)"
+    exit 0
+  fi
+
+  local title desc body
+  title="$(title_from_proposal)"
+  desc="$(build_description_html)"
+  body="$(python3 - "$title" "$desc" "$BOARDS_TAG" <<'PY'
+import json, sys
+title, desc, tags = sys.argv[1], sys.argv[2], sys.argv[3]
+patch = [
+    {"op":"add","path":"/fields/System.Title","value": title},
+    {"op":"add","path":"/fields/System.Description","value": desc},
+    {"op":"add","path":"/fields/System.Tags","value": tags},
+]
+print(json.dumps(patch))
+PY
+)"
+
+  local response
+  if ! response="$(ado_post_json "wit/workitems/\$${WORK_ITEM_TYPE}?api-version=7.1" "$body" "application/json-patch+json")"; then
+    die "ADO create failed (HTTP error). Check work_item_type '${WORK_ITEM_TYPE}' exists in your project's process template."
+  fi
+
+  local wi_id wi_url
+  wi_id="$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+  wi_url="https://dev.azure.com/${AZDO_ORG}/${AZDO_PROJECT}/_workitems/edit/${wi_id}"
+
+  # Save to status.md
+  if grep -q '^\*\*Azure Boards Work Item:\*\*' "$STATUS_FILE" 2>/dev/null; then
+    : # already present, shouldn't happen given idempotency check above
+  else
+    printf '\n**Azure Boards Work Item:** [#%s](%s)\n' "$wi_id" "$wi_url" >> "$STATUS_FILE"
+  fi
+
+  echo "Created Work Item #${wi_id}: ${wi_url}"
+}
+
+cmd_update() {
+  require_creds
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+
+  local desc body
+  desc="$(build_description_html)"
+  body="$(python3 - "$desc" <<'PY'
+import json, sys
+desc = sys.argv[1]
+patch = [{"op":"replace","path":"/fields/System.Description","value": desc}]
+print(json.dumps(patch))
+PY
+)"
+
+  ado_patch_json "wit/workitems/${wi_id}?api-version=7.1" "$body" >/dev/null \
+    || die "ADO update failed for Work Item #${wi_id}"
+  echo "Updated Work Item #${wi_id}"
+}
+
+cmd_comment() {
+  require_creds
+  local text="${4:-}"
+  [[ -n "$text" ]] || die "Missing comment text. Usage: specclaw-azdo-issue comment <specclaw_dir> <change> \"<text>\""
+
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+
+  local body
+  body="$(printf '%s' "$text" | python3 -c 'import json,sys; print(json.dumps({"text": sys.stdin.read()}))')"
+
+  ado_post_json "wit/workItems/${wi_id}/comments?api-version=7.1-preview.3" "$body" >/dev/null \
+    || die "ADO comment failed for Work Item #${wi_id}"
+  echo "Commented on Work Item #${wi_id}"
+}
+
+cmd_close() {
+  require_creds
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — nothing to close"
+
+  # Read PR URL from status.md if present, include it in the close comment
+  local pr_url=""
+  if [[ -f "$STATUS_FILE" ]]; then
+    pr_url="$(grep -m1 '^\*\*PR:\*\*\|^\*\*ADO PR:\*\*' "$STATUS_FILE" 2>/dev/null | sed -E 's/^\*\*[A-Z ]+:\*\* *//' || true)"
+  fi
+  local msg="Change archived by specclaw."
+  [[ -n "$pr_url" ]] && msg="$msg PR: $pr_url"
+
+  cmd_comment "" "$SPECCLAW_DIR" "$CHANGE_NAME" "$msg"
+
+  # Also add a `closed-by-specclaw` tag (additive — keep existing tags)
+  ( tag_update "$wi_id" add closed-by-specclaw lax ) \
+    || warn "Failed to add closed-by-specclaw tag — closing comment was still posted"
+  echo "Closed Work Item #${wi_id}"
+}
+
+PY_TAGS='
+import json, sys
+mode, tag, strict, blocking = sys.argv[1], sys.argv[2], sys.argv[3] == "strict", sys.argv[4:]
+item = json.load(sys.stdin)
+tags = [t.strip() for t in item.get("fields", {}).get("System.Tags", "").split(";") if t.strip()]
+held = {t.lower() for t in tags}
+assign = None
+if mode == "optin":
+    upn = blocking[0]
+    who = (item.get("fields", {}).get("System.AssignedTo") or {}).get("uniqueName", "")
+    if who and who.lower() != upn.lower():
+        print(who, file=sys.stderr)
+        sys.exit(4)
+    if tag.lower() in held:
+        sys.exit(5)
+    assign = None if who else upn
+    tags.append(tag)
+elif mode == "add":
+    if any(b.lower() in held for b in blocking) or (strict and tag.lower() in held):
+        sys.exit(3)
+    if tag.lower() in held:
+        sys.exit(10)
+    tags.append(tag)
+else:
+    if tag.lower() not in held:
+        sys.exit(10)
+    tags = [t for t in tags if t.lower() != tag.lower()]
+print(item["rev"])
+ops = [{"op": "test", "path": "/rev", "value": item["rev"]},
+       {"op": "replace", "path": "/fields/System.Tags", "value": "; ".join(tags)}]
+if assign:
+    ops.append({"op": "add", "path": "/fields/System.AssignedTo", "value": assign})
+print(json.dumps(ops))
+'
+
+ado_patch_status() {
+  local url="https://dev.azure.com/${AZDO_ORG}/${AZDO_PROJECT}/_apis/${1}"
+  curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X PATCH "$url" \
+    -H "Authorization: Basic $(auth_header)" \
+    -H "Content-Type: application/json-patch+json" \
+    -d "$2" || true
+}
+
+tag_update() {
+  local wi_id="$1" mode="$2" tag="$3" strict="$4" attempt item out rc rev now code
+  shift 4
+  for attempt in 1 2 3; do
+    item="$(ado_get "wit/workitems/${wi_id}?api-version=7.1")" || die "ADO read failed for Work Item #${wi_id}"
+    rc=0
+    out="$(python3 -c "$PY_TAGS" "$mode" "$tag" "$strict" "$@" <<<"$item")" || rc=$?
+    case "$rc" in 0) ;; 3|4|5) return "$rc" ;; 10) return 0 ;; *) die "Could not read tags of Work Item #${wi_id}" ;; esac
+    rev="${out%%$'\n'*}"
+    code="$(ado_patch_status "wit/workitems/${wi_id}?api-version=7.1" "${out#*$'\n'}")"
+    case "$code" in
+      2??) return 0 ;;
+      4??) ;;
+      *) die "Tag update for Work Item #${wi_id} has an unknown outcome (HTTP ${code:-none}); check its tags before retrying" ;;
+    esac
+    now="$(ado_get "wit/workitems/${wi_id}?api-version=7.1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rev"])')" \
+      || die "ADO read failed for Work Item #${wi_id} after a rejected tag update"
+    [[ "$now" != "$rev" ]] || die "Tag update rejected for Work Item #${wi_id} (HTTP ${code}): the item did not change, so this is not a race"
+  done
+  die "Work Item #${wi_id} kept changing; gave up updating ${tag} after ${attempt} attempts"
+}
+
+cmd_claim() {
+  require_creds
+  local tag="${4:-}" wi_id rc=0
+  [[ -n "$tag" ]] || die "Usage: specclaw-azdo-issue claim <specclaw_dir> <change> <tag> [blocking-tag...]"
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  tag_update "$wi_id" add "$tag" strict "${@:5}" || rc=$?
+  (( rc == 3 )) && { echo "Work Item #${wi_id} already holds ${tag} or a blocking tag" >&2; exit 3; }
+  echo "Claimed Work Item #${wi_id}: ${tag}"
+}
+
+cmd_untag() {
+  require_creds
+  local tag="${4:-}" wi_id
+  [[ -n "$tag" ]] || die "Usage: specclaw-azdo-issue untag <specclaw_dir> <change> <tag>"
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  tag_update "$wi_id" remove "$tag" lax
+  echo "Untagged Work Item #${wi_id}: ${tag}"
+}
+
+cmd_tag() {
+  require_creds
+  local tag="${4:-}" wi_id
+  [[ -n "$tag" ]] || die "Usage: specclaw-azdo-issue tag <specclaw_dir> <change> <tag>"
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  tag_update "$wi_id" add "$tag" lax
+  echo "Tagged Work Item #${wi_id}: ${tag}"
+}
+
+cmd_whoami() {
+  require_creds
+  # shellcheck disable=SC2016  # "$value" is a JSON key read by Python, not a shell expansion
+  printf 'Authorization: Basic %s\n' "$(auth_header)" | curl -sf --max-time 30 -H @- "https://dev.azure.com/$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$AZDO_ORG")/_apis/connectionData" \
+    | python3 -c 'import json,sys; u=json.load(sys.stdin)["authenticatedUser"]; p=u.get("properties",{}).get("Account",{}).get("$value",""); print(json.dumps({"upn":p,"name":u.get("providerDisplayName",""),"id":u.get("id","")}))' \
+    || die "Could not read the identity behind AZDO_TOKEN"
+}
+
+cmd_optin() {
+  require_creds
+  local tag="${4:-}" upn="${5:-}" wi_id rc=0
+  [[ -n "$tag" && -n "$upn" ]] || die "Usage: specclaw-azdo-issue optin <specclaw_dir> <change> <tag> <upn>"
+  local me
+  me="$(cmd_whoami | python3 -c 'import json,sys; print(json.load(sys.stdin)["upn"])')" || die "Could not read the identity behind AZDO_TOKEN"
+  [[ "$(printf '%s' "$me" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$upn" | tr '[:upper:]' '[:lower:]')" ]] \
+    || die "optin assigns only to the AZDO_TOKEN identity ($me), not $upn"
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  tag_update "$wi_id" optin "$tag" lax "$upn" || rc=$?
+  if (( rc == 5 )); then
+    tag_update "$wi_id" remove "$tag" lax
+    rc=0; ( tag_update "$wi_id" optin "$tag" lax "$upn" ) || rc=$?
+    (( rc == 0 || rc == 4 )) || { ( tag_update "$wi_id" add "$tag" lax ) || warn "could not restore ${tag} on Work Item #${wi_id}"; }
+  fi
+  (( rc == 4 )) && { echo "Work Item #${wi_id} is assigned to someone else; only they can opt in" >&2; exit 4; }
+  (( rc == 0 )) || die "Could not opt in Work Item #${wi_id}"
+  echo "Opted in Work Item #${wi_id}: assigned to ${upn}, ${tag}"
+}
+
+cmd_records() {
+  require_creds
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  ado_get "wit/workItems/${wi_id}/comments?\$top=200&order=desc&api-version=7.1-preview.4" | python3 -c "$PY_RECORDS" "$wi_id" \
+    || die "ADO read failed for Work Item #${wi_id} comments"
+}
+
+PY_RECORDS='
+import html, json, re, sys
+out = []
+doc = json.load(sys.stdin)
+if not isinstance(doc, dict) or not isinstance(doc.get("comments"), list):
+    sys.exit("comments answer is not a list")
+for c in doc["comments"]:
+    text = html.unescape(re.sub(r"<br\s*/?>|</(p|div|li)>", "\n", c.get("text", "")))
+    text = re.sub(r"<[^>]+>", "", text)
+    if "specclaw-fleet run update:" not in text:
+        continue
+    rec = {"at": c.get("createdDate", "")}
+    for line in text.splitlines():
+        m = re.match(r"\s*-\s*([a-z_]+):\s*(.*?)\s*$", line)
+        if m:
+            rec[m.group(1)] = m.group(2)
+    out.append(rec)
+out.sort(key=lambda r: r["at"], reverse=True)
+print(json.dumps({"work_item": sys.argv[1], "records": out}))
+'
+
+cmd_link_pr() {
+  require_creds
+  local project_id="${4:-}" repo_id="${5:-}" pr_id="${6:-}"
+  [[ -n "$project_id" && -n "$repo_id" && -n "$pr_id" ]] || \
+    die "Usage: specclaw-azdo-issue link-pr <specclaw_dir> <change> <project_id> <repo_id> <pr_id>"
+
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || { warn "No Work Item for this change — skipping PR auto-link"; exit 0; }
+
+  local vstfs_url="vstfs:///Git/PullRequestId/${project_id}%2F${repo_id}%2F${pr_id}"
+  local body
+  body="$(python3 - "$vstfs_url" <<'PY'
+import json, sys
+patch = [{
+    "op":"add","path":"/relations/-",
+    "value":{
+        "rel":"ArtifactLink",
+        "url": sys.argv[1],
+        "attributes":{"name":"Pull Request"}
+    }
+}]
+print(json.dumps(patch))
+PY
+)"
+
+  if ado_patch_json "wit/workitems/${wi_id}?api-version=7.1" "$body" >/dev/null 2>&1; then
+    echo "Linked PR #${pr_id} → Work Item #${wi_id}"
+  else
+    warn "Could not link PR #${pr_id} to Work Item #${wi_id} (PR is still created)"
+  fi
+}
+
+cmd_show() {
+  require_creds
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  ado_get "wit/workitems/${wi_id}?api-version=7.1" || die "ADO read failed for Work Item #${wi_id}"
+}
+
+cmd_updates() {
+  require_creds
+  local wi_id dir skip=0 count
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+  dir="$(mktemp -d)"
+  trap 'rm -rf "$dir"' RETURN
+  while :; do
+    ado_get "wit/workitems/${wi_id}/updates?\$top=200&\$skip=${skip}&api-version=7.1" > "$dir/$(printf '%06d' "$skip").json" \
+      || die "ADO read failed for Work Item #${wi_id} updates (skip ${skip})"
+    count="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["value"]))' "$dir/$(printf '%06d' "$skip").json")" \
+      || die "Unreadable updates page for Work Item #${wi_id} (skip ${skip})"
+    (( count < 200 )) && break
+    skip=$((skip + 200))
+  done
+  python3 -c 'import glob,json,sys; v=[u for f in sorted(glob.glob(sys.argv[1]+"/*.json")) for u in json.load(open(f))["value"]]; print(json.dumps({"count":len(v),"value":v}))' "$dir" \
+    || die "Could not merge the update history for Work Item #${wi_id}"
+}
+
+fleet_field_ref() {
+  local key="$1" val="$2"
+  if [[ "$key" == state ]]; then
+    local mapped
+    mapped="$(yaml_val "$CONFIG_FILE" "azdo.fleet_states.$val")"
+    [[ -n "$mapped" ]] && printf 'System.State\t%s' "$mapped"
+  else
+    local ref
+    ref="$(yaml_val "$CONFIG_FILE" "azdo.fleet_fields.$key")"
+    [[ -n "$ref" ]] && printf '%s\t%s' "$ref" "$val"
+  fi
+  return 0
+}
+
+cmd_fields() {
+  require_creds
+  shift 3
+  [[ $# -gt 0 ]] || die "Usage: specclaw-azdo-issue fields <specclaw_dir> <change> key=value..."
+  local wi_id
+  wi_id="$(existing_wi_id)"
+  [[ -n "$wi_id" ]] || die "No Work Item for this change — run specclaw-azdo-issue create first"
+
+  local pair key mapped ops=() lines=("specclaw-fleet run update:")
+  for pair in "$@"; do
+    [[ "$pair" == *=* ]] || die "Expected key=value, got: $pair"
+    key="${pair%%=*}"
+    lines+=("- ${key}: ${pair#*=}")
+    mapped="$(fleet_field_ref "$key" "${pair#*=}")"
+    if [[ -z "$mapped" ]]; then
+      warn "no azdo.fleet_* mapping for '${key}' — recorded in the comment only"
+      continue
+    fi
+    ops+=("${mapped%%$'\t'*}" "${mapped#*$'\t'}")
+  done
+
+  cmd_comment "" "$SPECCLAW_DIR" "$CHANGE_NAME" "$(printf '%s\n' "${lines[@]}")"
+  if (( ${#ops[@]} )); then
+    local body
+    body="$(python3 -c 'import json,sys; a=sys.argv[1:]; print(json.dumps([{"op":"add","path":"/fields/"+a[i],"value":a[i+1]} for i in range(0,len(a),2)]))' "${ops[@]}")"
+    ado_patch_json "wit/workitems/${wi_id}?api-version=7.1" "$body" >/dev/null \
+      || die "ADO field update failed for Work Item #${wi_id} (the comment was posted)"
+  fi
+}
+
+# ─── Dispatch ─────────────────────────────────────────────────────────────────
+
+case "$SUBCMD" in
+  create)  cmd_create  "$@" ;;
+  update)  cmd_update  "$@" ;;
+  comment) cmd_comment "$@" ;;
+  close)   cmd_close   "$@" ;;
+  link-pr) cmd_link_pr "$@" ;;
+  show)    cmd_show    "$@" ;;
+  updates) cmd_updates "$@" ;;
+  tag)     cmd_tag     "$@" ;;
+  claim)   cmd_claim   "$@" ;;
+  untag)   cmd_untag   "$@" ;;
+  fields)  cmd_fields  "$@" ;;
+  whoami)  cmd_whoami  "$@" ;;
+  optin)   cmd_optin   "$@" ;;
+  records) cmd_records "$@" ;;
+  *) die "Unknown subcommand: $SUBCMD. Run with --help for usage." ;;
+esac

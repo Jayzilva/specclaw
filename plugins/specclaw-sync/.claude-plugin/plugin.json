@@ -1,0 +1,18 @@
+{
+  "name": "specclaw-sync",
+  "version": "0.9.21",
+  "description": "Tracker sync add-on for specclaw: GitHub issues, Azure DevOps boards and PRs, Jira.",
+  "author": {
+    "name": "Chandima Ranaweera",
+    "email": "chan4lk@gmail.com"
+  },
+  "homepage": "https://github.com/chan4lk/specclaw",
+  "repository": "https://github.com/chan4lk/specclaw",
+  "license": "MIT",
+  "keywords": [
+    "spec-driven",
+    "github",
+    "azure-devops",
+    "jira"
+  ]
+}

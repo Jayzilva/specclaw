@@ -23,64 +23,117 @@ jobs:
         run: bash plugins/specclaw/tests/run-synth-agent-tests.sh
       - name: Run shellcheck-gate tests
         run: bash plugins/specclaw/tests/run-shellcheck-gate-tests.sh
+      - name: Run STATUS.md branch tests
+        run: bash plugins/specclaw/tests/run-status-branch-tests.sh
+      - name: Run bf collector tests
+        run: bash plugins/specclaw-bf/tests/run-bf-collect-tests.sh
       - name: Run replay-classification tests
-        run: bash plugins/specclaw/tests/run-replay-classification-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-replay-classification-tests.sh
       - name: Run stub-registry tests
-        run: bash plugins/specclaw/tests/run-stub-registry-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-stub-registry-tests.sh
       - name: Run bootstrap-gate tests
-        run: bash plugins/specclaw/tests/run-bootstrap-gate-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-bootstrap-gate-tests.sh
       - name: Run item-split tests
-        run: bash plugins/specclaw/tests/run-item-split-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-item-split-tests.sh
       - name: Run blueprint + options-pack tests
-        run: bash plugins/specclaw/tests/run-blueprint-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-blueprint-tests.sh
       - name: Run C#/Pascal validation-body parser tests
-        run: bash plugins/specclaw/tests/run-cs-body-parser-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-cs-body-parser-tests.sh
       - name: Run bf-status dashboard tests
-        run: bash plugins/specclaw/tests/run-bf-status-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-bf-status-tests.sh
       - name: Run baseline-collect co-ownership tests
-        run: bash plugins/specclaw/tests/run-baseline-collect-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-baseline-collect-tests.sh
       - name: Run bf-e2e-run execution tests
-        run: bash plugins/specclaw/tests/run-bf-e2e-run-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-bf-e2e-run-tests.sh
       - name: Run code-quality collector tests
-        run: bash plugins/specclaw/tests/run-quality-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-quality-tests.sh
       - name: Run status-row tests
         run: bash plugins/specclaw/tests/run-status-row-tests.sh
       - name: Run phase-state tests
         run: bash plugins/specclaw/tests/run-phase-state-tests.sh
       - name: Run change-lock tests
         run: bash plugins/specclaw/tests/run-change-lock-tests.sh
+      - name: Run headless PR / finalize tests
+        run: bash plugins/specclaw/tests/run-headless-pr-tests.sh
+      - name: Run specclaw-review tests
+        run: bash plugins/specclaw-review/tests/run-review-tests.sh
+      - name: Run azdo-issue fields tests
+        run: bash plugins/specclaw-sync/tests/run-azdo-issue-fields-tests.sh
+      - name: Run azdo-issue history and tag tests
+        run: bash plugins/specclaw-sync/tests/run-azdo-issue-history-tests.sh
+      - name: Run azdo-issue claim tests
+        run: bash plugins/specclaw-sync/tests/run-azdo-issue-claim-tests.sh
+      - name: Run azdo-issue optin/whoami/records tests
+        run: bash plugins/specclaw-sync/tests/run-azdo-issue-optin-tests.sh
+      - name: Run clean-loop status tests (GitHub)
+        run: bash plugins/specclaw/tests/run-review-status-tests.sh
+      - name: Run clean-loop status tests (AzDO)
+        run: bash plugins/specclaw-sync/tests/run-azdo-review-status-tests.sh
+      - name: Run release gate tests
+        run: bash plugins/specclaw-sync/tests/run-release-tests.sh
+      - name: Ensure PyYAML for fleet tests
+        run: python3 -c 'import yaml' || pip3 install --break-system-packages pyyaml
+      - name: Run specclaw-fleet tests
+        run: bash plugins/specclaw-fleet/tests/run-fleet-tests.sh
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Install Claude Code for plugin validate and plugin test
+        run: npm install -g @anthropic-ai/claude-code@2.1.316
+      - name: Run specclaw mod tests
+        run: bash plugins/specclaw/tests/run-mod-tests.sh
+      - name: Run specclaw-fleet mod tests
+        run: bash plugins/specclaw-fleet/tests/run-mod-tests.sh
+      - name: Run specclaw-dash mod tests
+        run: bash plugins/specclaw-dash/tests/run-mod-tests.sh
       - name: Run azdo PR description tests
-        run: bash plugins/specclaw/tests/run-azdo-pr-description-tests.sh
+        run: bash plugins/specclaw-sync/tests/run-azdo-pr-description-tests.sh
       - name: Run loop-gate tests
         run: bash plugins/specclaw/tests/run-loop-gate-tests.sh
+      - name: Run lean-flow tests
+        run: bash plugins/specclaw/tests/run-lean-flow-tests.sh
+      - name: Run done-guard tests
+        run: bash plugins/specclaw/tests/run-done-guard-tests.sh
+      - name: Run size-cap tests
+        run: bash plugins/specclaw/tests/run-size-cap-tests.sh
+      - name: Run context-gate tests
+        run: bash plugins/specclaw/tests/run-context-gate-tests.sh
+      - name: Run plugin-split tests
+        run: bash plugins/specclaw/tests/run-plugin-split-tests.sh
+      - name: Run preset-check tests
+        run: bash plugins/specclaw/tests/run-preset-check-tests.sh
+      - name: Run quality-scan tests
+        run: bash plugins/specclaw/tests/run-quality-scan-tests.sh
       - name: Run change-numbering tests
         run: bash plugins/specclaw/tests/run-change-numbering-tests.sh
       - name: Run party-mode tests
-        run: bash plugins/specclaw/tests/run-party-tests.sh
+        run: bash plugins/specclaw-extras/tests/run-party-tests.sh
       - name: Run prototype stack-resolver tests
-        run: bash plugins/specclaw/tests/run-prototype-stack-resolver-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-stack-resolver-tests.sh
       - name: Run prototype screen-coverage tests
-        run: bash plugins/specclaw/tests/run-prototype-screen-coverage-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-screen-coverage-tests.sh
       - name: Run prototype status-machine tests
-        run: bash plugins/specclaw/tests/run-prototype-status-machine-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-status-machine-tests.sh
       - name: Run prototype readiness-scope tests
-        run: bash plugins/specclaw/tests/run-prototype-readiness-scope-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-readiness-scope-tests.sh
       - name: Run prototype brief-contract tests
-        run: bash plugins/specclaw/tests/run-prototype-brief-contract-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-brief-contract-tests.sh
       - name: Run prototype id-permanence tests
-        run: bash plugins/specclaw/tests/run-prototype-id-permanence-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-id-permanence-tests.sh
       - name: Run prototype gate tests
-        run: bash plugins/specclaw/tests/run-prototype-gates-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-gates-tests.sh
       - name: Run prototype checklist tests
-        run: bash plugins/specclaw/tests/run-prototype-checklist-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-checklist-tests.sh
       - name: Run prototype byte-identity tests
-        run: bash plugins/specclaw/tests/run-prototype-byte-identity-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-prototype-byte-identity-tests.sh
       - name: Run debug-protocol tests
-        run: bash plugins/specclaw/tests/run-debug-protocol-tests.sh
+        run: bash plugins/specclaw-extras/tests/run-debug-protocol-tests.sh
       - name: Run change-size tests
         run: bash plugins/specclaw/tests/run-change-size-tests.sh
       - name: Run session-bootstrap hook tests
         run: bash plugins/specclaw/tests/run-bootstrap-hook-tests.sh
+      - name: Run plugin-suggestion and lesson-record tests
+        run: bash plugins/specclaw/tests/run-suggest-tests.sh
       - name: Run description-lint meta tests
         run: bash plugins/specclaw/tests/run-lint-meta-tests.sh
       # The lint itself. Pure bash, no network, no API key — cheap enough to run
@@ -92,14 +145,24 @@ jobs:
         run: bash plugins/specclaw/tests/run-timing-tests.sh
       - name: Run staged-files audit tests
         run: bash plugins/specclaw/tests/run-staged-files-tests.sh
+      - name: Run infosec-reviewer tests
+        run: bash plugins/specclaw/tests/run-infosec-reviewer-tests.sh
+      - name: Run infosec trigger tests
+        run: bash plugins/specclaw/tests/run-infosec-trigger-tests.sh
+      - name: Run infosec eval case tests
+        run: bash plugins/specclaw/tests/run-infosec-eval-cases-tests.sh
+      - name: Run build-context security rules tests
+        run: bash plugins/specclaw/tests/run-build-context-security-tests.sh
+      - name: Run security gate tests
+        run: bash plugins/specclaw/tests/run-security-gate-tests.sh
       - name: Run narration-gate tests
-        run: bash plugins/specclaw/tests/run-narration-gate-tests.sh
+        run: bash plugins/specclaw-bf/tests/run-narration-gate-tests.sh
       - name: Run Codex skill adapter tests
         run: bash plugins/specclaw/tests/run-codex-skill-tests.sh
       - name: Run Codex plugin package tests
         run: bash plugins/specclaw/tests/run-codex-plugin-tests.sh
       - name: Run Jira sync tests
-        run: bash plugins/specclaw/tests/run-jira-sync-tests.sh
+        run: bash plugins/specclaw-sync/tests/run-jira-sync-tests.sh
       - name: Teach mode tests
         run: bash plugins/specclaw/tests/run-teach-tests.sh
       - name: Lint skill descriptions (no new offences)
@@ -126,10 +189,20 @@ jobs:
       - name: Check JSON + version sync
         run: |
           python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
-          python3 -c "import json; json.load(open('plugins/specclaw/.claude-plugin/plugin.json'))"
           python3 -c "import json; json.load(open('plugins/specclaw/.codex-plugin/plugin.json'))"
           python3 -c "import json; json.load(open('plugins/specclaw/hooks/hooks.json'))"
-          PV=$(python3 -c "import json; print(json.load(open('plugins/specclaw/.claude-plugin/plugin.json'))['version'])")
-          MV=$(python3 -c "import json; print(json.load(open('.claude-plugin/marketplace.json'))['plugins'][0]['version'])")
-          echo "plugin.json=$PV marketplace.json=$MV"
-          test "$PV" = "$MV" || { echo "::error::version mismatch between plugin.json ($PV) and marketplace.json ($MV)"; exit 1; }
+          python3 -c "import json; json.load(open('plugins/specclaw-review/hooks/hooks.json'))"
+          python3 -c "import json; json.load(open('plugins/specclaw-review/.mcp.json'))"
+          python3 - <<'PY'
+          import glob, json
+          files = glob.glob("plugins/*/.c*-plugin/plugin.json")
+          vs = {f: json.load(open(f))["version"] for f in files}
+          vs.update({"marketplace:" + p["name"]: p["version"] for p in json.load(open(".claude-plugin/marketplace.json"))["plugins"]})
+          print(vs)
+          listed = {p["source"].split("/")[-1] for p in json.load(open(".claude-plugin/marketplace.json"))["plugins"]}
+          claude = {f.split("/")[1] for f in glob.glob("plugins/*/.claude-plugin/plugin.json")}
+          codex = {f.split("/")[1] for f in glob.glob("plugins/*/.codex-plugin/plugin.json")}
+          assert listed == claude, "::error::marketplace.json and plugins/*/.claude-plugin disagree"
+          assert claude == codex, "::error::every plugin needs a .codex-plugin manifest"
+          assert len(set(vs.values())) == 1, "::error::plugin versions are not in sync"
+          PY

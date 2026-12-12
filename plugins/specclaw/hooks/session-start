@@ -34,6 +34,8 @@ set -euo pipefail
 
 CONFIG="./.specclaw/config.yaml"
 [ -f "$CONFIG" ] || exit 0
+# A nested run (specclaw-review's backend) has its own instructions; the router would compete with them.
+[ -z "${SPECCLAW_NESTED:-}" ] || exit 0
 
 PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 0
 ROUTER="${PLUGIN_DIR}/skills/using-specclaw/SKILL.md"
@@ -69,6 +71,29 @@ if [ "$WANT_SNAPSHOT" != "false" ] && [ -x "$SNAPSHOT_BIN" ]; then
 ${STATE}"
   fi
 fi
+
+# Missing add-on plugins: one line per feature this project's config uses.
+section_val() {
+  awk -v sec="$1:" -v key="$2" '
+    /^[a-zA-Z_]/ { inblk = ($1 == sec); next }
+    inblk && $0 ~ "^  " key ":" { v=$0; sub("^  " key ":[[:space:]]*","",v); print v; exit }
+  ' "$CONFIG" 2>/dev/null | sed -E 's/[[:space:]]*#.*$//; s/[[:space:]]+$//' || true
+}
+# shellcheck disable=SC2034  # read by lib/plugins.sh
+PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$PLUGIN_DIR}"
+NOTICE=""
+# A missing lib drops the notices, never the router (rule 2).
+# shellcheck disable=SC1091  # sourced lib, resolved at runtime
+if . "${PLUGIN_DIR}/lib/plugins.sh" 2>/dev/null; then
+  [ -d ./.specclaw/analysis ] && missing "brownfield analysis" bf
+  { [ "$(section_val github sync)" = true ] || [ "$(section_val azdo enabled)" = true ] || [ "$(section_val jira enabled)" = true ]; } \
+    && missing "tracker sync" sync
+  { [ "$(section_val party enabled)" = true ] || [ "$(section_val automation auto_mode)" = true ]; } \
+    && missing "the review panel or automation" extras
+fi
+[ -n "$NOTICE" ] && CONTEXT="${CONTEXT}
+
+## Missing specclaw plugins${NOTICE}"
 
 # JSON-escape in parameter substitution. Order matters: backslashes first, or
 # the escapes introduced below get escaped again.

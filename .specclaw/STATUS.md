@@ -1,18 +1,20 @@
 # 🦞 SpecClaw Dashboard
 
 **Project:** specclaw
-**Last Updated:** 2026-09-27 04:48 UTC
+**Last Updated:** 2026-11-19 17:31 UTC
 
-_4 unnumbered changes · run `/specclaw:renumber` to order them_
+_4 unnumbered changes · run `/specclaw-extras:renumber` to order them_
 
 ## Active Changes
 
 
-- 🔍 **041-azdo-pr-description-limit** ▫ — verify PASS | 3/3 tasks (100%) | 0 failed | 16m
+- 🔀 **046-macos-test-portability** ▫ — pr raised | 3/3 tasks (100%) | 0 failed | PR #100 merged | 3m
+- 🔀 **067-fleet-push-retry** ▫ — pr raised | 4/4 tasks (100%) | 0 failed | PR #140 merged | 2h42m
 
 ## Pending Proposals
 
-_None._
+
+- 📋 **066-fix-byte-identity-base-tree** ▫ — proposal ready, awaiting planning
 
 ## Recently Completed
 
@@ -57,6 +59,32 @@ _None._
 - ✅ **038-change-concurrency-lock-and-review-budget**
 - ✅ **039-model-invocation-opt-out**
 - ✅ **040-codex-plugin-packaging**
+- ✅ **041-azdo-pr-description-limit**
+- ✅ **042-lean-output-first**
+- ✅ **043-headless-pr-and-build-fixes**
+- ✅ **044-fast-review-loop**
+- ✅ **045-project-custom-presets**
+- ✅ **046-quality-scan-zero-clone**
+- ✅ **047-specclaw-mod**
+- ✅ **048-codex-safe-mod-hooks**
+- ✅ **049-fleet-runner-dispatch**
+- ✅ **050-fleet-coordinated-features**
+- ✅ **051-fleet-azdo-agents**
+- ✅ **052-fleet-setup-and-run-skills**
+- ✅ **053-fleet-optin-status-run**
+- ✅ **054-fleet-build-report-mod**
+- ✅ **055-fleet-trusted-config-sigpipe**
+- ✅ **056-fleet-pod-azdo-repo**
+- ✅ **057-status-integration-only**
+- ✅ **058-fleet-any-project-postgres**
+- ✅ **059-core-records-suggest**
+- ✅ **060-core-guards-size-cap**
+- ✅ **061-review-recall-fix-proof**
+- ✅ **062-dash-pane**
+- ✅ **063-dash-launch-approve-caps**
+- ✅ **064-sync-clean-status-release-gate**
+- ✅ **065-core-context-gate-task-sizing**
+- ✅ **068-quality-scan-jq-arg-limit**
 - ✅ **analyze-command**
 - ✅ **architecture-command**
 - ✅ **domain-command**
@@ -64,6 +92,6 @@ _None._
 
 ## Stats
 
-- **Total changes:** 45
-- **Active:** 1
-- **Completed:** 44
+- **Total changes:** 72
+- **Active:** 2
+- **Completed:** 70
