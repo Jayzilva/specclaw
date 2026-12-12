@@ -11,4 +11,4 @@ description: Use when a verified change is ready for a GitHub pull request.
 2. Run `specclaw-pr .specclaw <change>`. It commits the change folder (including `shots/`), pushes, and opens the PR: title from `change.md`'s heading; body from Problem, Mock Delta, Acceptance Criteria and Verify.
 3. Report the PR URL. Do not open a PR any other way.
 
-1c. Teaching: only when `teach.enabled` is `true`, run the debrief before step 2; see `references/full/pr.md` → Teaching mode.
+1c. If `teach.enabled`: `references/full/pr.md` → Teaching mode.

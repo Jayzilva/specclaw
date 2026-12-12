@@ -19,4 +19,4 @@ Before coding, read every file `specclaw-presets .specclaw` prints (project pres
 4. No review agents, no party panel, no learnings files. Do the work; spawn a subagent only for a large task that is independent of the others.
 5. `specclaw-update-status .specclaw`. If `specclaw-gh-sync` is on PATH and `github.sync: true`, run `specclaw-gh-sync update .specclaw <change>`; skip silently otherwise. Say which screen now matches its mock section. Next step: `/specclaw:verify`.
 
-3b. Teaching: only when `teach.enabled` is `true` and `gate_builds` is on, gate each wave using an unfamiliar technology first; see `references/full/build.md` → Teaching mode.
+3b. `teach.enabled`: `references/full/build.md` Teaching.

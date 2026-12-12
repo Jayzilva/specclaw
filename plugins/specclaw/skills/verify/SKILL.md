@@ -24,4 +24,4 @@ description: Use when a build is finished and the user asks whether it is done o
    - the commands run and the screenshot paths
 5. `specclaw-set-phase .specclaw <change> verify done` (or `failed`), then `specclaw-update-status .specclaw`. On PASS, the next step is `/specclaw:pr`. On FAIL, fix with `/specclaw:build` and re-verify.
 
-2b. Teaching: only when `teach.enabled` is `true` and `depth` is `full`, ask for the user's prediction before running step 2; see `references/full/verify.md` → Teaching mode.
+2b. If `teach.enabled`: `references/full/verify.md` → Teaching mode.
